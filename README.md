@@ -2,7 +2,7 @@
 
 Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, **internetsiz çalışan** bir Android uygulamasıdır.
 
-**Amaç ve gizlilik hedefi:** Tarama, düzenleme ve PDF üretimi tamamen cihazda yapılır. Dosyalar uygulamanın özel alanında tutulur (galeriden ayrıdır) ve **hiçbir şey sunucuya yüklenmez**.
+**Amaç ve gizlilik hedefi:** Tarama, düzenleme ve PDF üretimi tamamen cihazda yapılır. Dosyalar uygulamanın özel alanında tutulur (galeriden ayrıdır) ve **hiçbir şey sunucuya yüklenmez**. Uygulamanın İnternet izni yoktur (ML Kit'in eklediği izin manifestte kaldırılır; OCR uygulamaya gömülü modelle çalışır).
 
 ## Özellikler
 
@@ -12,8 +12,10 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 - PDF veya JPG olarak kaydetme, paylaşma
 - Klasörler, arama ve belge modları (Belge, Kartvizit, Beyaz Tahta, Fiş)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
-- OCR (isteğe bağlı): belgedeki metni cihazda tanıma
-- Ayarlar ve Gizlilik ekranı
+- OCR (isteğe bağlı): belgedeki metni cihazda tanıma; önizlemede metin kutularını seçip kopyalama
+- İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle
+- Kimlik kartı modu: ön ve arka yüz tek A4 sayfaya gerçek boyutta yan yana
+- İlk açılışta kısa tanıtım (Ayarlar → Yardım ile tekrar)
 - Material 3 tasarım, Türkçe arayüz
 
 ## Teknoloji
@@ -22,7 +24,7 @@ Flutter + Dart, OpenCV (`opencv_dart`), SQLite (`sqflite`), `pdf`, `camera`, `sh
 
 ## Kurulum
 
-Gereksinimler: Flutter 3.50.0 (Dart SDK `^3.14.0`), Android SDK, Android 14+ (minSdk 34) bir cihaz.
+Gereksinimler: Flutter 3.50.0 (Dart SDK `^3.14.0`), Android SDK, Android 7.0+ (minSdk 24) bir cihaz.
 
 ```
 git clone <repo-adresi>
@@ -34,6 +36,7 @@ flutter run
 - **İlk derleme uzun sürer ve internet ister:** `opencv_dart` OpenCV'yi indirip derler. Sonraki derlemeler hızlıdır.
 - **Kamera testi için gerçek telefon önerilir.** Telefonda USB hata ayıklamayı açın, `flutter devices` ile cihazın göründüğünü doğrulayın, sonra `flutter run` çalıştırın. Emülatörde kamera yoktur; galeriden içe aktarma kullanılır.
 - Yalnızca APK üretmek için: `flutter build apk --debug --target-platform android-arm64`
+- Release imzası `android/key.properties` dosyasından okunur (git dışında); dosya yoksa debug anahtarı kullanılır.
 
 ## Ekip
 

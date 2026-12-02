@@ -2,9 +2,12 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove"/>
+    <!-- ML Kit adds these for usage telemetry; OCR runs on the bundled model, so the app stays offline. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove"/>
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove"/>
     <application
         android:allowBackup="false"
-        android:label="paperless"
+        android:label="Paperless"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
