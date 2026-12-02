@@ -27,7 +27,7 @@ Flutter + Dart, OpenCV (`opencv_dart`), SQLite (`sqflite`), `pdf`, `camera`, `sh
 Gereksinimler: Flutter 3.50.0 (Dart SDK `^3.14.0`), Android SDK, Android 7.0+ (minSdk 24) bir cihaz.
 
 ```
-git clone <repo-adresi>
+git clone https://github.com/Bayraminadresi/paperless.git
 cd paperless
 flutter pub get
 flutter run

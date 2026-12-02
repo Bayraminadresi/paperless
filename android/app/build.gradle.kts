@@ -15,6 +15,10 @@ if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
 }
 
+// `flutter build apk --target-platform android-arm64` should ship only arm64 libraries.
+// ML Kit's AAR brings .so files for every ABI, which Flutter's own filter does not remove.
+val onlyArm64 = findProperty("target-platform")?.toString() == "android-arm64"
+
 android {
     namespace = "com.paperless.paperless"
     compileSdk = flutter.compileSdkVersion
@@ -38,6 +42,12 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    packaging {
+        jniLibs {
+            if (onlyArm64) excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+        }
     }
 
     signingConfigs {
