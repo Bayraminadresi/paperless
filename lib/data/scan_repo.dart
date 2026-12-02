@@ -1,0 +1,246 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
+
+import 'db.dart';
+import 'file_store.dart';
+import 'models.dart';
+
+class ScanRepo {
+  final ValueNotifier<int> changes = ValueNotifier<int>(0);
+
+  /// Yalnız imza yazmalarında artar.
+  final ValueNotifier<int> signatureChanges = ValueNotifier<int>(0);
+
+  final FileStore _files = FileStore();
+
+  static const _uuid = Uuid();
+
+  int _now() => DateTime.now().millisecondsSinceEpoch;
+
+  Future<Database> get _db => AppDb.instance.database;
+
+  Future<List<ScanRec>> listScans({String query = '', String? folderId}) async {
+    final db = await _db;
+    final where = StringBuffer('deletedAt IS NULL');
+    final args = <Object?>[];
+    if (folderId != null) {
+      where.write(' AND folderId = ?');
+      args.add(folderId);
+    }
+    if (query.isNotEmpty) {
+      where.write(' AND (title LIKE ? OR ocrText LIKE ?)');
+      args.add('%$query%');
+      args.add('%$query%');
+    }
+    final rows = await db.query(
+      'scans',
+      where: where.toString(),
+      whereArgs: args,
+      orderBy: 'createdAt DESC',
+    );
+    return rows.map(ScanRec.fromMap).toList();
+  }
+
+  Future<ScanRec?> getScan(String id) async {
+    final db = await _db;
+    final rows = await db.query(
+      'scans',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return ScanRec.fromMap(rows.first);
+  }
+
+  Future<List<PageRec>> getPages(String scanId) async {
+    final db = await _db;
+    final rows = await db.query(
+      'pages',
+      where: 'scanId = ?',
+      whereArgs: [scanId],
+      orderBy: 'pageIndex ASC',
+    );
+    return rows.map(PageRec.fromMap).toList();
+  }
+
+  Future<List<FolderRec>> listFolders() async {
+    final db = await _db;
+    final rows = await db.query(
+      'folders',
+      where: 'deletedAt IS NULL',
+      orderBy: 'name',
+    );
+    return rows.map(FolderRec.fromMap).toList();
+  }
+
+  Future<void> createScan({
+    required String id,
+    required String title,
+    required String format,
+    required ScanMode mode,
+    String? folderId,
+    required List<String> pagePaths,
+    String? ocrText,
+  }) async {
+    final db = await _db;
+    final now = _now();
+    final scan = ScanRec(
+      id: id,
+      title: title,
+      format: format,
+      mode: mode,
+      folderId: folderId,
+      pageCount: pagePaths.length,
+      coverPath: pagePaths.isEmpty ? null : pagePaths.first,
+      ocrText: ocrText,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.transaction((txn) async {
+      await txn.insert('scans', scan.toMap());
+      for (var i = 0; i < pagePaths.length; i++) {
+        final page = PageRec(
+          id: _uuid.v4(),
+          scanId: id,
+          pageIndex: i,
+          imagePath: pagePaths[i],
+        );
+        await txn.insert('pages', page.toMap());
+      }
+    });
+    changes.value++;
+  }
+
+  /// Replaces all pages of a scan (after delete/reorder) and refreshes
+  /// pageCount, coverPath; OCR text is cleared and the scan marked pending.
+  Future<void> replacePages(String scanId, List<String> pagePaths) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete('pages', where: 'scanId = ?', whereArgs: [scanId]);
+      for (var i = 0; i < pagePaths.length; i++) {
+        final page = PageRec(
+          id: _uuid.v4(),
+          scanId: scanId,
+          pageIndex: i,
+          imagePath: pagePaths[i],
+        );
+        await txn.insert('pages', page.toMap());
+      }
+      await txn.update(
+        'scans',
+        {
+          'pageCount': pagePaths.length,
+          'coverPath': pagePaths.isEmpty ? null : pagePaths.first,
+          'ocrText': null,
+          'updatedAt': _now(),
+        },
+        where: 'id = ?',
+        whereArgs: [scanId],
+      );
+    });
+    changes.value++;
+  }
+
+  Future<void> setOcrText(String scanId, String text) async {
+    final db = await _db;
+    await db.update(
+      'scans',
+      {
+        'ocrText': text,
+        'updatedAt': _now(),
+      },
+      where: 'id = ?',
+      whereArgs: [scanId],
+    );
+    changes.value++;
+  }
+
+  Future<String> createFolder(String name) async {
+    final db = await _db;
+    final now = _now();
+    final folder = FolderRec(
+      id: _uuid.v4(),
+      name: name,
+      createdAt: now,
+      updatedAt: now,
+    );
+    await db.insert('folders', folder.toMap());
+    changes.value++;
+    return folder.id;
+  }
+
+  Future<void> renameScan(String id, String title) async {
+    final db = await _db;
+    await db.update(
+      'scans',
+      {
+        'title': title,
+        'updatedAt': _now(),
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    changes.value++;
+  }
+
+  Future<void> softDeleteScan(String id) async {
+    final db = await _db;
+    final now = _now();
+    await db.update(
+      'scans',
+      {
+        'deletedAt': now,
+        'updatedAt': now,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    changes.value++;
+  }
+
+  /// Physically removes the scan: pages + scan row + local files.
+  Future<void> purgeScan(String id) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.delete('pages', where: 'scanId = ?', whereArgs: [id]);
+      await txn.delete('scans', where: 'id = ?', whereArgs: [id]);
+    });
+    await _files.deleteScanDir(id);
+    changes.value++;
+  }
+
+  Future<List<SignatureRec>> listSignatures() async {
+    final db = await _db;
+    final rows = await db.query('signatures', orderBy: 'createdAt DESC');
+    return rows.map(SignatureRec.fromMap).toList();
+  }
+
+  Future<void> createSignature(String id, String imagePath) async {
+    final db = await _db;
+    final sig = SignatureRec(id: id, imagePath: imagePath, createdAt: _now());
+    await db.insert('signatures', sig.toMap());
+    signatureChanges.value++;
+  }
+
+  /// Kaydı ve PNG dosyasını siler (dosya yoksa hata yutulur).
+  Future<void> deleteSignature(String id) async {
+    final db = await _db;
+    final rows = await db.query(
+      'signatures',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    await db.delete('signatures', where: 'id = ?', whereArgs: [id]);
+    if (rows.isNotEmpty) {
+      try {
+        await File(rows.first['imagePath'] as String).delete();
+      } catch (_) {}
+    }
+    signatureChanges.value++;
+  }
+}
