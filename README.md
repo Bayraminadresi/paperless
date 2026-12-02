@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" width="120" alt="Paperless logo"></p>
+
 # Paperless
 
 Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, **internetsiz çalışan** bir Android uygulamasıdır.
