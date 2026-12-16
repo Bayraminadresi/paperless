@@ -8,6 +8,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:paperless/data/models.dart';
 import 'package:paperless/data/screen_service.dart';
+import 'package:paperless/scan/book_detector.dart';
+import 'package:paperless/scan/book_scanner.dart';
 import 'package:paperless/scan/continuous_scanner.dart';
 import 'package:paperless/scan/corner_smoother.dart';
 import 'package:paperless/scan/cv_service.dart';
@@ -88,6 +90,16 @@ class _ScanScreenState extends State<ScanScreen> {
   final ScrollController _strip = ScrollController();
   ScanHint _hint = ScanHint.searching;
 
+  // Açık kitap: iki sayfa ayrı ayrı bulunur, önce sol sonra sağ eklenir.
+  bool _bookOn = true; // continuous_book ayarı
+  final BookScanner _book = BookScanner();
+  final List<CornerSmoother> _bookSmoothers = [
+    CornerSmoother(alpha: 0.45, maxMisses: 1),
+    CornerSmoother(alpha: 0.45, maxMisses: 1),
+  ];
+  List<List<Offset>> _bookQuads = const [];
+  int _bookMisses = 0;
+
   /// Canlı karenin kısa kenar / uzun kenar oranı.
   double _streamRatio = 3 / 4;
 
@@ -99,6 +111,16 @@ class _ScanScreenState extends State<ScanScreen> {
       _autoDetectOn &&
       _session.mode != ScanMode.idCard;
 
+  bool get _bookActive =>
+      _continuousActive && _bookOn && _session.mode == ScanMode.document;
+
+  bool get _paused => _scanner.paused;
+
+  set _paused(bool value) {
+    _scanner.paused = value;
+    _book.paused = value;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -108,8 +130,10 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _loadMode() async {
     final v = await Services.settings.get('capture_mode', 'auto');
+    final book = await Services.settings.get('continuous_book', 'true');
     if (!mounted) return;
     setState(() {
+      _bookOn = book != 'false';
       _mode = CaptureMode.values.asNameMap()[v] ?? CaptureMode.auto;
     });
     _syncScreenOn();
@@ -118,25 +142,49 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _setMode(CaptureMode value) async {
     setState(() {
       _mode = value;
-      _scanner.paused = false;
-      _hint = ScanHint.searching;
+      _paused = false;
+      _resetLive();
     });
-    _stableRef = null;
-    _scanner.resetStillness();
     _syncScreenOn();
     await Services.settings.set('capture_mode', value.name);
   }
 
+  Future<void> _setBook(bool value) async {
+    setState(() {
+      _bookOn = value;
+      _resetLive();
+    });
+    await Services.settings.set('continuous_book', '$value');
+  }
+
+  void _resetLive() {
+    _hint = ScanHint.searching;
+    _quad = null;
+    _smoother.reset();
+    _clearBookQuads();
+    _stableRef = null;
+    _scanner.resetStillness();
+    _book.resetStillness();
+  }
+
+  void _clearBookQuads() {
+    _bookQuads = const [];
+    _bookMisses = 0;
+    for (final s in _bookSmoothers) {
+      s.reset();
+    }
+  }
+
   void _togglePause() {
     setState(() {
-      _scanner.paused = !_scanner.paused;
-      _hint = _scanner.paused ? ScanHint.paused : ScanHint.searching;
+      _paused = !_paused;
+      _hint = _paused ? ScanHint.paused : ScanHint.searching;
     });
     _syncScreenOn();
   }
 
   void _syncScreenOn() {
-    ScreenService.keepOn(_continuousActive && _streaming && !_scanner.paused)
+    ScreenService.keepOn(_continuousActive && _streaming && !_paused)
         .catchError((_) {});
   }
 
@@ -211,8 +259,11 @@ class _ScanScreenState extends State<ScanScreen> {
     if (!detectOn || !mounted || _streaming) return;
     _streaming = true;
     _stableRef = null;
-    _scanner.keepOnly([for (final page in _session.pages) page.id]);
+    final ids = [for (final page in _session.pages) page.id];
+    _scanner.keepOnly(ids);
     _scanner.resetStillness();
+    _book.keepOnly(ids);
+    _book.resetStillness();
     _cooldownUntilMs = DateTime.now().millisecondsSinceEpoch + 2000;
     _syncScreenOn();
     try {
@@ -233,7 +284,12 @@ class _ScanScreenState extends State<ScanScreen> {
     } on CameraException {
       // yok say
     }
-    if (mounted) setState(() => _quad = null);
+    if (mounted) {
+      setState(() {
+        _quad = null;
+        _clearBookQuads();
+      });
+    }
   }
 
   Future<void> _onFrame(CameraImage image) async {
@@ -243,6 +299,7 @@ class _ScanScreenState extends State<ScanScreen> {
     if (now - _lastFrameMs < 100) return; // ~10 kare/sn
     _lastFrameMs = now;
     _detecting = true;
+    if (_bookActive) return _onBookFrame(image, now);
     var shoot = false;
     try {
       final plane = image.planes[0];
@@ -294,6 +351,47 @@ class _ScanScreenState extends State<ScanScreen> {
     } else {
       _capture();
     }
+  }
+
+  Future<void> _onBookFrame(CameraImage image, int now) async {
+    var shoot = false;
+    try {
+      final plane = image.planes[0];
+      final frame = await bookFrameInBackground(
+        plane.bytes,
+        image.width,
+        image.height,
+        plane.bytesPerRow,
+        (_controller?.description.sensorOrientation ?? 90) ~/ 90,
+        _book.last,
+        _book.previous,
+        _book.previousPages,
+      );
+      if (!mounted || !_streaming || _busy || !_bookActive) return;
+      final hint = _book.onFrame(now, frame);
+      shoot = hint == ScanHint.capture && now >= _cooldownUntilMs;
+      setState(() {
+        _hint = hint;
+        _showBookPages(frame.pages);
+      });
+    } catch (_) {
+      // tek kare hatası önemsiz
+    } finally {
+      _detecting = false;
+    }
+    if (shoot && mounted) _captureBook();
+  }
+
+  /// Çerçeveler tek karelik kaçırmada kaybolmaz, sayfa sayısı değişince
+  /// hemen atlamaz.
+  void _showBookPages(List<BookPage> pages) {
+    if (pages.length < _bookQuads.length && ++_bookMisses < 3) return;
+    if (pages.length != _bookQuads.length) _clearBookQuads();
+    _bookMisses = 0;
+    _bookQuads = [
+      for (var i = 0; i < pages.length; i++)
+        _bookSmoothers[i].update(pages[i].page)!,
+    ];
   }
 
   /// Köşeler ≥1 sn sabitse true döner (otomatik mod, bekleme dışında).
@@ -569,6 +667,91 @@ class _ScanScreenState extends State<ScanScreen> {
     return best;
   }
 
+  /// Açık kitabı bir kez çeker; önce sol, sonra sağ sayfayı ayrı sayfa olarak
+  /// ekler. [manual]: düğmeye basıldı, hiçbir denetim çekimi engellemez.
+  Future<void> _captureBook({bool manual = false}) async {
+    final c = _controller;
+    if (c == null || _busy || c.value.isTakingPicture) return;
+    final live = _book.previous;
+    setState(() => _busy = true);
+    final temp = <String>[];
+    final made = <PageDraft>[];
+    var kept = false;
+    try {
+      final shot = await c.takePicture();
+      temp.add(shot.path);
+      final photo = await bookPhotoInBackground(
+        await CvService.luma(shot.path, 1600),
+        live,
+        _book.known,
+      );
+      if (!mounted) return;
+      final incomplete =
+          photo.pages.length < _book.expected || !photo.matchesLive;
+      if (!manual && incomplete && _book.reject()) return;
+      if (!manual && photo.pages.isEmpty) {
+        _book.skip(live);
+        _snack('Sayfalar seçilemedi. Eklemek için çekim düğmesine bas.');
+        return;
+      }
+      if (!manual && photo.repeatOf >= 0) {
+        final id = _book.idOf(photo.repeatOf);
+        _book.skip(live.isEmpty ? photo.signatures : live);
+        _hint = ScanHint.turnPage;
+        final at = _session.pages.indexWhere((page) => page.id == id) + 1;
+        _snack(
+          'Bu sayfalar zaten var${at > 0 ? ' (sayfa $at)' : ''}. '
+          'Yine de eklemek için çekim düğmesine bas.',
+        );
+        return;
+      }
+
+      final dir = await Services.files.sessionDir();
+      var blurred = false;
+      for (final corners in photo.pages.isEmpty
+          ? [CvService.fullPage]
+          : [for (final page in photo.pages) page.page]) {
+        final id = const Uuid().v4();
+        final draft = PageDraft(id: id, rawPath: p.join(dir.path, 'raw_$id.jpg'))
+          ..corners = List.of(corners)
+          ..croppedPath = p.join(dir.path, '${id}_cropped.jpg');
+        made.add(draft);
+        await File(shot.path).copy(draft.rawPath);
+        await CvService.warp(draft.rawPath, corners, draft.croppedPath!);
+        final (:bytes, :width, :height) =
+            await CvService.luma(draft.croppedPath!, 1600);
+        if (await sharpnessInBackground(bytes, width, height) < minSharpness) {
+          blurred = true;
+        }
+        if (!mounted) return;
+        if (blurred && !manual && _book.reject()) return;
+      }
+      for (final draft in made) {
+        _session.addCropped(draft);
+      }
+      kept = true;
+      _book.captured([for (final d in made) d.id], photo.signatures, live);
+      _hint = ScanHint.turnPage;
+      HapticFeedback.mediumImpact();
+      _scrollStripToEnd();
+      if (blurred) _snack('Son çekim bulanık olabilir');
+    } on CameraException catch (e) {
+      if (mounted) _snack('Çekim başarısız: ${e.description ?? e.code}');
+    } catch (e) {
+      if (mounted) _snack('Çekim başarısız: $e');
+    } finally {
+      if (!kept) {
+        for (final d in made) {
+          temp.addAll([d.rawPath, d.croppedPath!]);
+        }
+      }
+      for (final path in temp) {
+        File(path).delete().ignore();
+      }
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _scrollStripToEnd() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_strip.hasClients) return;
@@ -721,6 +904,10 @@ class _ScanScreenState extends State<ScanScreen> {
                 _buildViewport(cs, tt),
                 const SizedBox(height: 24),
                 _buildModes(cs, tt),
+                if (_continuousActive && _session.mode == ScanMode.document) ...[
+                  const SizedBox(height: 16),
+                  _buildBookSwitch(),
+                ],
                 const SizedBox(height: 16),
                 _buildScanModes(cs),
               ],
@@ -877,6 +1064,21 @@ class _ScanScreenState extends State<ScanScreen> {
 
   String get _hintText {
     if (_busy) return 'Çekiliyor…';
+    if (_bookActive) {
+      switch (_hint) {
+        case ScanHint.searching:
+          return 'Açık kitabı kadraja al';
+        case ScanHint.holdStill || ScanHint.capture:
+          if (_book.retrying) return 'Net çıkmadı, sabit tut…';
+          return _bookQuads.length == 2
+              ? 'İki sayfa bulundu, sabit tut…'
+              : 'Tek sayfa görünüyor, sabit tut…';
+        case ScanHint.turnPage:
+          return '${_session.pages.length} sayfa tamam, sayfayı çevir';
+        case ScanHint.paused || ScanHint.alreadyScanned:
+          break;
+      }
+    }
     return switch (_hint) {
       ScanHint.paused => 'Duraklatıldı',
       ScanHint.searching => 'Sayfayı kadraja al',
@@ -995,14 +1197,23 @@ class _ScanScreenState extends State<ScanScreen> {
             CameraPreview(c),
             Positioned.fill(
               child: IgnorePointer(
-                child: _quad == null
-                    ? const SizedBox.expand()
-                    : TweenAnimationBuilder<List<Offset>>(
-                        tween: _QuadTween(_quad!),
-                        duration: const Duration(milliseconds: 120),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    for (final (i, quad) in [
+                      ?_quad,
+                      ..._bookQuads,
+                    ].indexed)
+                      TweenAnimationBuilder<List<Offset>>(
+                        key: ValueKey(i),
+                        tween: _QuadTween(quad),
+                        duration:
+                            Duration(milliseconds: _bookActive ? 250 : 120),
                         builder: (context, q, _) =>
                             CustomPaint(painter: _QuadPainter(q, _quadColor)),
                       ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -1073,6 +1284,25 @@ class _ScanScreenState extends State<ScanScreen> {
                   ? null
                   : () => _setMode(m),
             ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildBookSwitch() {
+    return Row(
+      spacing: 8,
+      children: [
+        for (final (label, icon, value) in const [
+          ('Açık kitap', Icons.menu_book, true),
+          ('Tek kâğıt', Icons.description, false),
+        ])
+          ChoiceChip(
+            avatar: Icon(icon, size: 18),
+            showCheckmark: false,
+            label: Text(label),
+            selected: _bookOn == value,
+            onSelected: (_) => _setBook(value),
           ),
       ],
     );
@@ -1176,9 +1406,11 @@ class _ScanScreenState extends State<ScanScreen> {
                   child: _controller == null
                       ? const SizedBox(width: 80, height: 80)
                       : GestureDetector(
-                          onTap: () => _continuousActive
-                              ? _captureContinuous(manual: true)
-                              : _capture(),
+                          onTap: () => _bookActive
+                              ? _captureBook(manual: true)
+                              : _continuousActive
+                                  ? _captureContinuous(manual: true)
+                                  : _capture(),
                           child: Opacity(
                             opacity: _busy ? 0.5 : 1,
                             child: Container(
@@ -1208,8 +1440,8 @@ class _ScanScreenState extends State<ScanScreen> {
                   child: Center(
                     child: _squareButton(
                       cs,
-                      _scanner.paused ? Icons.play_arrow : Icons.pause,
-                      _scanner.paused ? 'Devam et' : 'Duraklat',
+                      _paused ? Icons.play_arrow : Icons.pause,
+                      _paused ? 'Devam et' : 'Duraklat',
                       _togglePause,
                     ),
                   ),

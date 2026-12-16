@@ -95,6 +95,156 @@ class PageSignature {
     return PageSignature._(_boxMean(cells, 1));
   }
 
+  /// [luma] içindeki [quad]'ı bu sayfanın üstüne oturtmaya çalışarak
+  /// karşılaştırır: köşeler iki karede biraz farklı bulunsa da sayfa tanınır.
+  PageMatch matchIn(
+    Uint8List luma,
+    int width,
+    int height,
+    List<Offset> quad, {
+    PageSignature? first,
+  }) {
+    var current = first ?? fromLuma(luma, width, height, width, quad);
+    var best = compare(current);
+    var q = quad;
+    for (var i = 0; i < 3 && !best.looksSame; i++) {
+      final unit = _align(current);
+      if (unit == null) break;
+      q = [for (final o in unit) _project(q, o)];
+      current = fromLuma(luma, width, height, width, q);
+      final m = compare(current);
+      if (m.overall > best.overall) best = m;
+    }
+    return best;
+  }
+
+  /// Blok kaymalarından [other]'daki karşılık gelen köşeler (birim karede).
+  List<Offset>? _align(PageSignature other) {
+    const reach = _margin + 6;
+    final from = <Offset>[], to = <Offset>[];
+    for (var r = 0; r < _blockCount; r++) {
+      for (var c = 0; c < _blockCount; c++) {
+        final top = _margin + r * _block, left = _margin + c * _block;
+        if (_contrast(_v, top, left) < _blankContrast) continue;
+        var best = 0.0, bx = 0, by = 0;
+        for (var dy = -reach; dy <= reach; dy++) {
+          if (top + dy < 0 || top + dy + _block > _size) continue;
+          for (var dx = -reach; dx <= reach; dx += 2) {
+            if (left + dx < 0 || left + dx + _block > _size) continue;
+            final s = _correlation(other._v, top, left, dx, dy, 2);
+            if (s > best) {
+              best = s;
+              bx = dx;
+              by = dy;
+            }
+          }
+        }
+        if (best < 0.3) continue;
+        final center = Offset(left + _block / 2, top + _block / 2);
+        from.add(center / _size.toDouble());
+        to.add((center + Offset(bx.toDouble(), by.toDouble())) /
+            _size.toDouble());
+      }
+    }
+    if (from.length < 5) return null;
+
+    // Üçer üçer dene, en çok bloğun uyduğu dönüşümü seç; yanlış satıra
+    // oturan bloklar böylece dışarıda kalır.
+    List<double>? model;
+    var most = 0;
+    final n = from.length;
+    for (var i = 0; i < n; i++) {
+      for (var j = i + 1; j < n; j++) {
+        for (var k = j + 1; k < n; k++) {
+          final m = _affine(
+            [from[i], from[j], from[k]],
+            [to[i], to[j], to[k]],
+          );
+          if (m == null || !_plausible(m)) continue;
+          var fits = 0;
+          for (var t = 0; t < n; t++) {
+            if ((_apply(m, from[t]) - to[t]).distance < 0.016) fits++;
+          }
+          if (fits > most) {
+            most = fits;
+            model = m;
+          }
+        }
+      }
+    }
+    if (model == null || most < 5) return null;
+    final good = [
+      for (var t = 0; t < n; t++)
+        if ((_apply(model, from[t]) - to[t]).distance < 0.016) t,
+    ];
+    final fine = _affine(
+          [for (final t in good) from[t]],
+          [for (final t in good) to[t]],
+        ) ??
+        model;
+    return [
+      for (final o in const [
+        Offset(0, 0),
+        Offset(1, 0),
+        Offset(1, 1),
+        Offset(0, 1),
+      ])
+        _apply(fine, o),
+    ];
+  }
+
+  static bool _plausible(List<double> m) =>
+      (m[0] - 1).abs() < 0.25 &&
+      (m[4] - 1).abs() < 0.25 &&
+      m[1].abs() < 0.2 &&
+      m[3].abs() < 0.2;
+
+  static Offset _apply(List<double> m, Offset p) => Offset(
+        m[0] * p.dx + m[1] * p.dy + m[2],
+        m[3] * p.dx + m[4] * p.dy + m[5],
+      );
+
+  /// En küçük kareler afin dönüşümü.
+  static List<double>? _affine(List<Offset> from, List<Offset> to) {
+    var mx = 0.0, my = 0.0, ux = 0.0, uy = 0.0;
+    final n = from.length;
+    for (var i = 0; i < n; i++) {
+      mx += from[i].dx / n;
+      my += from[i].dy / n;
+      ux += to[i].dx / n;
+      uy += to[i].dy / n;
+    }
+    var xx = 0.0, xy = 0.0, yy = 0.0;
+    var ax = 0.0, ay = 0.0, bx = 0.0, by = 0.0;
+    for (var i = 0; i < n; i++) {
+      final x = from[i].dx - mx, y = from[i].dy - my;
+      final u = to[i].dx - ux, v = to[i].dy - uy;
+      xx += x * x;
+      xy += x * y;
+      yy += y * y;
+      ax += x * u;
+      ay += y * u;
+      bx += x * v;
+      by += y * v;
+    }
+    final det = xx * yy - xy * xy;
+    if (det < 1e-4) return null;
+    final a = (ax * yy - ay * xy) / det, b = (ay * xx - ax * xy) / det;
+    final c = (bx * yy - by * xy) / det, d = (by * xx - bx * xy) / det;
+    return [a, b, ux - a * mx - b * my, c, d, uy - c * mx - d * my];
+  }
+
+  /// Birim karedeki [p]'nin [q] dörtgenindeki yeri.
+  static Offset _project(List<Offset> q, Offset p) {
+    final d1 = q[1] - q[2], d2 = q[3] - q[2], s = q[0] - q[1] + q[2] - q[3];
+    final det = d1.dx * d2.dy - d2.dx * d1.dy;
+    if (det == 0) return q[0];
+    final g = (s.dx * d2.dy - d2.dx * s.dy) / det;
+    final h = (d1.dx * s.dy - s.dx * d1.dy) / det;
+    final a = q[1] - q[0] + q[1] * g, b = q[3] - q[0] + q[3] * h;
+    return (a * p.dx + b * p.dy + q[0]) / (g * p.dx + h * p.dy + 1);
+  }
+
   static Float32List _boxMean(Float32List src, int radius) {
     const n = _size;
     final sum = Float64List((n + 1) * (n + 1));

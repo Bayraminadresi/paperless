@@ -10,6 +10,7 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 
 - Kamera ile tarama (otomatik / sürekli / manuel çekim, meşale) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak)
 - Sürekli mod: sayfaları çevirdikçe art arda çeker ve kırpar; aynı sayfayı ikinci kez almaz, bulanık çıkanı yeniden dener
+- Açık kitap: sürekli modda iki sayfayı ayrı ayrı bulur, önce solu sonra sağı ekler, sayfa çevrilince devam eder
 - Belge kenarı algılama ve perspektif düzeltme (OpenCV)
 - Düzenleme araçları, sayfa döndürme ve çok sayfalı belge oluşturma
 - PDF veya JPG olarak kaydetme, paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
