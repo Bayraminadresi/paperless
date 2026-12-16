@@ -1,17 +1,56 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:paperless/data/models.dart';
+import 'package:paperless/data/screen_service.dart';
+import 'package:paperless/scan/continuous_scanner.dart';
 import 'package:paperless/scan/corner_smoother.dart';
 import 'package:paperless/scan/cv_service.dart';
+import 'package:paperless/scan/page_signature.dart';
 import 'package:paperless/scan/session.dart';
+import 'package:paperless/scan/sharpness.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/library/library_screen.dart' show AppLogo;
 import 'package:paperless/ui/scan/crop_screen.dart';
 import 'package:paperless/ui/scan/pages_screen.dart';
+import 'package:uuid/uuid.dart';
+
+enum CaptureMode {
+  /// Sayfa sabit durunca çeker, kırpma ekranını açar.
+  auto('Otomatik'),
+
+  /// Sayfalar çevrildikçe art arda çeker.
+  continuous('Sürekli'),
+  manual('Manuel');
+
+  const CaptureMode(this.label);
+
+  final String label;
+}
+
+/// Sürekli taramada çekilip kırpılmış, henüz oturuma eklenmemiş sayfa.
+class _Shot {
+  _Shot({
+    required this.path,
+    required this.corners,
+    required this.luma,
+    required this.signature,
+    required this.matchesLive,
+  });
+
+  final String path;
+  final List<Offset> corners;
+  final ({Uint8List bytes, int width, int height}) luma;
+  final PageSignature signature;
+
+  /// Fotoğraf, çekime karar verilen karedeki sayfayı mı gösteriyor?
+  final bool matchesLive;
+}
 
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
@@ -38,13 +77,27 @@ class _ScanScreenState extends State<ScanScreen> {
   Animation<double>? _secAnim;
 
   // Otomatik çekim
-  bool _auto = true; // capture_mode == 'auto'
+  CaptureMode _mode = CaptureMode.auto; // capture_mode ayarı
   bool _autoDetectOn = true; // auto_detect ayarı
   List<Offset>? _stableRef;
   int _stableSinceMs = 0;
   int _cooldownUntilMs = 0;
 
-  bool get _autoActive => _auto && _autoDetectOn;
+  // Sürekli tarama
+  final ContinuousScanner _scanner = ContinuousScanner();
+  final ScrollController _strip = ScrollController();
+  ScanHint _hint = ScanHint.searching;
+
+  /// Canlı karenin kısa kenar / uzun kenar oranı.
+  double _streamRatio = 3 / 4;
+
+  bool get _autoActive => _mode != CaptureMode.manual && _autoDetectOn;
+
+  /// Kimlik kartında yüzler tek tek onaylanır; orada sürekli tarama yok.
+  bool get _continuousActive =>
+      _mode == CaptureMode.continuous &&
+      _autoDetectOn &&
+      _session.mode != ScanMode.idCard;
 
   @override
   void initState() {
@@ -56,13 +109,35 @@ class _ScanScreenState extends State<ScanScreen> {
   Future<void> _loadMode() async {
     final v = await Services.settings.get('capture_mode', 'auto');
     if (!mounted) return;
-    setState(() => _auto = v != 'manual');
+    setState(() {
+      _mode = CaptureMode.values.asNameMap()[v] ?? CaptureMode.auto;
+    });
+    _syncScreenOn();
   }
 
-  Future<void> _setAuto(bool value) async {
-    setState(() => _auto = value);
+  Future<void> _setMode(CaptureMode value) async {
+    setState(() {
+      _mode = value;
+      _scanner.paused = false;
+      _hint = ScanHint.searching;
+    });
     _stableRef = null;
-    await Services.settings.set('capture_mode', value ? 'auto' : 'manual');
+    _scanner.resetStillness();
+    _syncScreenOn();
+    await Services.settings.set('capture_mode', value.name);
+  }
+
+  void _togglePause() {
+    setState(() {
+      _scanner.paused = !_scanner.paused;
+      _hint = _scanner.paused ? ScanHint.paused : ScanHint.searching;
+    });
+    _syncScreenOn();
+  }
+
+  void _syncScreenOn() {
+    ScreenService.keepOn(_continuousActive && _streaming && !_scanner.paused)
+        .catchError((_) {});
   }
 
   static bool _isStable(List<Offset> a, List<Offset> b) {
@@ -91,6 +166,8 @@ class _ScanScreenState extends State<ScanScreen> {
   void dispose() {
     _secAnim?.removeStatusListener(_onCoveredStatus);
     _streaming = false;
+    _syncScreenOn();
+    _strip.dispose();
     final c = _controller;
     if (c != null) {
       // Meşale açık kalmasın: önce kapat, sonra denetleyiciyi bırak.
@@ -105,6 +182,7 @@ class _ScanScreenState extends State<ScanScreen> {
   void _onCoveredStatus(AnimationStatus status) {
     if (status == AnimationStatus.forward) {
       _stopStream();
+      _turnTorchOff(); // sürekli taramada çekim flaşı kapatmaz
     } else if (status == AnimationStatus.dismissed) {
       _trimIdPages();
       _startStream();
@@ -133,7 +211,10 @@ class _ScanScreenState extends State<ScanScreen> {
     if (!detectOn || !mounted || _streaming) return;
     _streaming = true;
     _stableRef = null;
+    _scanner.keepOnly([for (final page in _session.pages) page.id]);
+    _scanner.resetStillness();
     _cooldownUntilMs = DateTime.now().millisecondsSinceEpoch + 2000;
+    _syncScreenOn();
     try {
       await c.startImageStream(_onFrame);
     } on CameraException {
@@ -146,6 +227,7 @@ class _ScanScreenState extends State<ScanScreen> {
     if (c == null || !_streaming) return;
     _streaming = false;
     _smoother.reset();
+    _syncScreenOn();
     try {
       if (c.value.isStreamingImages) await c.stopImageStream();
     } on CameraException {
@@ -155,7 +237,8 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   Future<void> _onFrame(CameraImage image) async {
-    if (_detecting) return;
+    final continuous = _continuousActive;
+    if (_detecting || (continuous && _busy)) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastFrameMs < 100) return; // ~10 kare/sn
     _lastFrameMs = now;
@@ -172,15 +255,45 @@ class _ScanScreenState extends State<ScanScreen> {
       if (!mounted || !_streaming) return;
       final screenQuad = quad == null ? null : _toScreen(quad);
       final shown = _smoother.update(screenQuad);
-      setState(() => _quad = shown);
-      // Otomatik çekim yalnız gerçek algılamaya bakar (tutulan çerçeveye değil).
-      shoot = _checkStable(screenQuad == null ? null : shown, now);
+      // Çekim yalnız gerçek algılamaya bakar (tutulan çerçeveye değil).
+      final real = screenQuad == null ? null : shown;
+      if (continuous) {
+        if (_busy || !_continuousActive) return;
+        _streamRatio = math.min(image.width, image.height) /
+            math.max(image.width, image.height);
+        final hint = _scanner.onFrame(
+          now,
+          real,
+          quad == null
+              ? null
+              : PageSignature.fromLuma(
+                  plane.bytes,
+                  image.width,
+                  image.height,
+                  plane.bytesPerRow,
+                  quad,
+                ),
+        );
+        shoot = hint == ScanHint.capture && now >= _cooldownUntilMs;
+        setState(() {
+          _quad = shown;
+          _hint = hint;
+        });
+      } else {
+        setState(() => _quad = shown);
+        shoot = _checkStable(real, now);
+      }
     } catch (_) {
       // tek kare hatası önemsiz
     } finally {
       _detecting = false;
     }
-    if (shoot && mounted) _capture();
+    if (!shoot || !mounted) return;
+    if (continuous) {
+      _captureContinuous();
+    } else {
+      _capture();
+    }
   }
 
   /// Köşeler ≥1 sn sabitse true döner (otomatik mod, bekleme dışında).
@@ -343,6 +456,128 @@ class _ScanScreenState extends State<ScanScreen> {
     } else {
       _startStream();
     }
+  }
+
+  /// Akışı durdurmadan çeker, kırpar ve sayfayı doğrudan oturuma ekler.
+  /// [manual]: düğmeye basıldı; tekrar ve netlik denetimi çekimi engellemez.
+  Future<void> _captureContinuous({bool manual = false}) async {
+    final c = _controller;
+    if (c == null || _busy || c.value.isTakingPicture) return;
+    final live = _scanner.current;
+    final liveQuad = live == null ? null : _quad;
+    setState(() => _busy = true);
+    final files = <String>[];
+    var kept = false;
+    try {
+      final shot = await c.takePicture();
+      files.add(shot.path);
+      final dir = await Services.files.sessionDir();
+      final id = const Uuid().v4();
+      final raw = p.join(dir.path, 'raw_$id.jpg');
+      files.add(raw);
+      await File(shot.path).copy(raw);
+
+      final photo = await _cropShot(raw, p.join(dir.path, id), live, liveQuad);
+      files.add(photo.path);
+      final (:bytes, :width, :height) = photo.luma;
+      final blurred =
+          await sharpnessInBackground(bytes, width, height) < minSharpness;
+      if (!mounted) return;
+      // Sayfa çekim sırasında çevrildiyse ya da görüntü bulanıksa yeniden dene.
+      if (!manual &&
+          live != null &&
+          (blurred || !photo.matchesLive) &&
+          _scanner.reject(live)) {
+        return;
+      }
+      _session.addCropped(
+        PageDraft(id: id, rawPath: raw)
+          ..corners = photo.corners
+          ..croppedPath = photo.path,
+      );
+      kept = true;
+      _scanner.captured(id, live ?? photo.signature);
+      _hint = ScanHint.turnPage;
+      HapticFeedback.mediumImpact();
+      _scrollStripToEnd();
+      if (blurred) {
+        _snack('Sayfa ${_session.pages.length} bulanık olabilir');
+      }
+    } on CameraException catch (e) {
+      if (mounted) _snack('Çekim başarısız: ${e.description ?? e.code}');
+    } catch (e) {
+      if (mounted) _snack('Çekim başarısız: $e');
+    } finally {
+      // Tutulan sayfada yalnız kameranın geçici dosyası fazladır.
+      for (final path in kept ? files.take(1) : files) {
+        File(path).delete().ignore();
+      }
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Fotoğraftaki sayfayı kırpar. Fotoğrafta bulunan köşeler canlı görüntüyle
+  /// uyuşmuyorsa (ör. sayfanın içindeki tabloyu bulduysa) canlı köşeleri dener.
+  Future<_Shot> _cropShot(
+    String raw,
+    String outBase,
+    PageSignature? live,
+    List<Offset>? liveQuad,
+  ) async {
+    final turns = (_controller?.description.sensorOrientation ?? 90) ~/ 90;
+
+    Future<_Shot> crop(List<Offset> corners, String suffix) async {
+      final path = '${outBase}_cropped$suffix.jpg';
+      await CvService.warp(raw, corners, path);
+      final luma = await CvService.luma(path, 1600);
+      // Canlı özet sensör yönündedir; aynı köşeden başlat.
+      final signature = PageSignature.fromLuma(
+        luma.bytes,
+        luma.width,
+        luma.height,
+        luma.width,
+        [for (var i = 0; i < 4; i++) CvService.fullPage[(i + turns) % 4]],
+      );
+      return _Shot(
+        path: path,
+        corners: corners,
+        luma: luma,
+        signature: signature,
+        matchesLive: live == null || signature.compare(live).isSameShot,
+      );
+    }
+
+    final detected = await CvService.detectQuad(raw);
+    final first = detected == null && liveQuad != null
+        ? null
+        : await crop(detected ?? CvService.fullPage, '');
+    if (first != null && (first.matchesLive || liveQuad == null)) return first;
+
+    final photoSize = await CvService.luma(raw, 64);
+    final second = await crop(
+      CvService.liveToPhoto(
+        [for (var i = 0; i < 4; i++) liveQuad![(i - turns) % 4]],
+        _streamRatio,
+        math.min(photoSize.width, photoSize.height) /
+            math.max(photoSize.width, photoSize.height),
+      ),
+      '_live',
+    );
+    final best = first == null || second.matchesLive ? second : first;
+    final other = identical(best, second) ? first : second;
+    if (other != null) File(other.path).delete().ignore();
+    return best;
+  }
+
+  void _scrollStripToEnd() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_strip.hasClients) return;
+      _strip.animateTo(
+        _strip.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+      );
+    });
   }
 
   Future<void> _pickFromGallery() async {
@@ -540,37 +775,24 @@ class _ScanScreenState extends State<ScanScreen> {
       child: Stack(
         children: [
           Positioned.fill(child: _buildPreview()),
-          if (_quad != null)
+          if (_continuousActive && _controller != null)
             Positioned(
-              top: 16,
-              left: 16,
-              child: Container(
-                height: 32,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: const Color(0x26FFFFFF),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.check_circle,
-                      size: 16,
-                      color: Color(0xFFFFFFFF),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'Belge algılandı',
-                      style: tt.labelSmall?.copyWith(
-                        color: const Color(0xFFFFFFFF),
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
+              top: 12,
+              left: 12,
+              right: 64,
+              child: Align(
+                alignment: Alignment.topLeft,
+                child: _statusChip(tt, _hintIcon, _hintText),
               ),
+            )
+          else if (_quad != null)
+            Positioned(
+              top: 12,
+              left: 12,
+              child: _statusChip(tt, Icons.check_circle, 'Belge algılandı'),
             ),
+          if (_continuousActive && _session.pages.isNotEmpty)
+            Positioned(left: 0, right: 0, bottom: 0, child: _buildStrip(tt)),
           if (_session.mode == ScanMode.idCard &&
               _session.idStep != IdStep.done)
             Positioned(
@@ -619,6 +841,109 @@ class _ScanScreenState extends State<ScanScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _statusChip(TextTheme tt, IconData icon, String text) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0x99000000),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: const Color(0xFFFFFFFF)),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              text,
+              style: tt.labelMedium?.copyWith(
+                color: const Color(0xFFFFFFFF),
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  int get _matchedPage =>
+      _session.pages.indexWhere((page) => page.id == _scanner.matchedId) + 1;
+
+  String get _hintText {
+    if (_busy) return 'Çekiliyor…';
+    return switch (_hint) {
+      ScanHint.paused => 'Duraklatıldı',
+      ScanHint.searching => 'Sayfayı kadraja al',
+      ScanHint.holdStill || ScanHint.capture =>
+        _scanner.retrying ? 'Net çıkmadı, sabit tut…' : 'Sabit tut…',
+      ScanHint.turnPage =>
+        'Sayfa ${_session.pages.length} tamam, sıradakine geç',
+      ScanHint.alreadyScanned =>
+        'Sayfa $_matchedPage ile aynı görünüyor. Yine de eklemek için çekim düğmesine bas.',
+    };
+  }
+
+  IconData get _hintIcon {
+    if (_busy) return Icons.camera;
+    return switch (_hint) {
+      ScanHint.paused => Icons.pause_circle,
+      ScanHint.searching => Icons.center_focus_weak,
+      ScanHint.holdStill || ScanHint.capture => Icons.back_hand,
+      ScanHint.turnPage => Icons.check_circle,
+      ScanHint.alreadyScanned => Icons.content_copy,
+    };
+  }
+
+  /// Taranan sayfaların küçük resimleri; dokununca Sayfalar açılır.
+  Widget _buildStrip(TextTheme tt) {
+    return Container(
+      height: 80,
+      color: const Color(0x99000000),
+      child: ListView.separated(
+        controller: _strip,
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.all(8),
+        itemCount: _session.pages.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        itemBuilder: (context, i) {
+          final page = _session.pages[i];
+          return GestureDetector(
+            key: ValueKey(page.id),
+            onTap: _openPages,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Stack(
+                alignment: Alignment.bottomCenter,
+                children: [
+                  Image.file(
+                    File(page.finalPath),
+                    width: 48,
+                    height: 64,
+                    fit: BoxFit.cover,
+                    cacheWidth: 144,
+                  ),
+                  Container(
+                    width: 48,
+                    color: const Color(0x99000000),
+                    child: Text(
+                      '${i + 1}',
+                      textAlign: TextAlign.center,
+                      style: tt.labelSmall?.copyWith(
+                        color: const Color(0xFFFFFFFF),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -676,7 +1001,7 @@ class _ScanScreenState extends State<ScanScreen> {
                         tween: _QuadTween(_quad!),
                         duration: const Duration(milliseconds: 120),
                         builder: (context, q, _) =>
-                            CustomPaint(painter: _QuadPainter(q)),
+                            CustomPaint(painter: _QuadPainter(q, _quadColor)),
                       ),
               ),
             ),
@@ -685,6 +1010,13 @@ class _ScanScreenState extends State<ScanScreen> {
       ),
     );
   }
+
+  /// Sürekli taramada zaten alınmış sayfa yeşil çerçevelenir.
+  Color get _quadColor =>
+      _continuousActive &&
+              (_hint == ScanHint.turnPage || _hint == ScanHint.alreadyScanned)
+          ? const Color(0xFF7BE495)
+          : const Color(0xFFA8C8FF);
 
   Widget _pill(
     ColorScheme cs,
@@ -701,14 +1033,17 @@ class _ScanScreenState extends State<ScanScreen> {
         onTap: onTap,
         child: Container(
           height: 56,
-          padding: const EdgeInsets.symmetric(horizontal: 24),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
           alignment: Alignment.center,
-          child: Text(
-            label,
-            style: tt.labelLarge?.copyWith(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              label,
+              style: tt.labelLarge?.copyWith(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+              ),
             ),
           ),
         ),
@@ -717,21 +1052,28 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   Widget _buildModes(ColorScheme cs, TextTheme tt) {
+    final idCard = _session.mode == ScanMode.idCard;
+    final selected = !_autoActive
+        ? CaptureMode.manual
+        : _continuousActive
+            ? CaptureMode.continuous
+            : CaptureMode.auto;
     return Row(
+      spacing: 8,
       children: [
-        Expanded(
-          child: _pill(
-            cs,
-            tt,
-            'Otomatik algıla',
-            _autoActive,
-            _autoDetectOn ? () => _setAuto(true) : null,
+        for (final m in CaptureMode.values)
+          Expanded(
+            child: _pill(
+              cs,
+              tt,
+              m.label,
+              m == selected,
+              (m != CaptureMode.manual && !_autoDetectOn) ||
+                      (m == CaptureMode.continuous && idCard)
+                  ? null
+                  : () => _setMode(m),
+            ),
           ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: _pill(cs, tt, 'Manuel', !_autoActive, () => _setAuto(false)),
-        ),
       ],
     );
   }
@@ -834,7 +1176,9 @@ class _ScanScreenState extends State<ScanScreen> {
                   child: _controller == null
                       ? const SizedBox(width: 80, height: 80)
                       : GestureDetector(
-                          onTap: _capture,
+                          onTap: () => _continuousActive
+                              ? _captureContinuous(manual: true)
+                              : _capture(),
                           child: Opacity(
                             opacity: _busy ? 0.5 : 1,
                             child: Container(
@@ -859,6 +1203,17 @@ class _ScanScreenState extends State<ScanScreen> {
                         ),
                 ),
               ),
+              if (_continuousActive)
+                Expanded(
+                  child: Center(
+                    child: _squareButton(
+                      cs,
+                      _scanner.paused ? Icons.play_arrow : Icons.pause,
+                      _scanner.paused ? 'Devam et' : 'Duraklat',
+                      _togglePause,
+                    ),
+                  ),
+                ),
               Expanded(
                 child: Center(
                   child: _squareButton(
@@ -890,9 +1245,10 @@ class _QuadTween extends Tween<List<Offset>> {
 }
 
 class _QuadPainter extends CustomPainter {
-  _QuadPainter(this.quad);
+  _QuadPainter(this.quad, this.color);
 
   final List<Offset>? quad;
+  final Color color;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -904,11 +1260,11 @@ class _QuadPainter extends CustomPainter {
       path.lineTo(q[i].dx * size.width, q[i].dy * size.height);
     }
     path.close();
-    canvas.drawPath(path, Paint()..color = const Color(0x38A8C8FF));
+    canvas.drawPath(path, Paint()..color = color.withValues(alpha: 0.22));
     canvas.drawPath(
       path,
       Paint()
-        ..color = const Color(0xFFA8C8FF)
+        ..color = color
         ..style = PaintingStyle.stroke
         ..strokeWidth = 6
         ..strokeJoin = StrokeJoin.round,
@@ -916,5 +1272,6 @@ class _QuadPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_QuadPainter old) => old.quad != quad;
+  bool shouldRepaint(_QuadPainter old) =>
+      old.quad != quad || old.color != color;
 }

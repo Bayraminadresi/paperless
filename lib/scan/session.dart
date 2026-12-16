@@ -150,6 +150,12 @@ class ScanSession extends ChangeNotifier {
     return pages.length - 1;
   }
 
+  /// Kırpılmış hâliyle hazır sayfayı ekler.
+  void addCropped(PageDraft page) {
+    pages.add(page);
+    notifyListeners();
+  }
+
   /// Sayfa görüntüsü değişince listeleri (küçük resimler) yeniler.
   void pageChanged() => notifyListeners();
 

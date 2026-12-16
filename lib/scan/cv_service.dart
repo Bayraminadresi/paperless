@@ -321,6 +321,63 @@ class CvService {
     }
   }
 
+  /// Görüntünün gri pikselleri, en uzun kenar ≤ [longest].
+  static Future<({Uint8List bytes, int width, int height})> luma(
+    String imagePath,
+    int longest,
+  ) async {
+    cv.Mat? src;
+    cv.Mat? gray;
+    cv.Mat? small;
+    try {
+      src = await cv.imreadAsync(imagePath);
+      if (src.isEmpty) throw Exception('Görüntü okunamadı: $imagePath');
+      gray = await cv.cvtColorAsync(src, cv.COLOR_BGR2GRAY);
+      final s = longest / math.max(src.cols, src.rows);
+      if (s < 1) {
+        small = await cv.resizeAsync(
+          gray,
+          (
+            math.max(1, (src.cols * s).round()),
+            math.max(1, (src.rows * s).round()),
+          ),
+          interpolation: cv.INTER_AREA,
+        );
+      }
+      final out = small ?? gray;
+      return (
+        bytes: Uint8List.fromList(
+          out.dataPtr.cast<ffi.Uint8>().asTypedList(out.rows * out.cols),
+        ),
+        width: out.cols,
+        height: out.rows,
+      );
+    } finally {
+      src?.dispose();
+      gray?.dispose();
+      small?.dispose();
+    }
+  }
+
+  /// Canlı akışta bulunan köşeleri fotoğrafa taşır. İkisi de aynı sensörün
+  /// ortasından kırpılmıştır, yalnız en/boy oranları farklı olabilir
+  /// ([streamRatio], [photoRatio]: kısa kenar / uzun kenar, dik görüntü).
+  static List<Offset> liveToPhoto(
+    List<Offset> quad,
+    double streamRatio,
+    double photoRatio,
+  ) {
+    final sx = math.min(1.0, streamRatio / photoRatio);
+    final sy = math.min(1.0, photoRatio / streamRatio);
+    return [
+      for (final o in quad)
+        Offset(
+          (0.5 + (o.dx - 0.5) * sx).clamp(0.0, 1.0),
+          (0.5 + (o.dy - 0.5) * sy).clamp(0.0, 1.0),
+        ),
+    ];
+  }
+
   /// Kırpılmış görüntüye filtre + kontrast uygular, JPEG (kalite 90) bayt döner.
   static Future<Uint8List> applyFilter(
     String croppedPath,
