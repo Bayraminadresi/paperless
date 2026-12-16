@@ -708,7 +708,7 @@ class _ScanScreenState extends State<ScanScreen> {
             style: tt.labelLarge?.copyWith(
               fontSize: 16,
               fontWeight: FontWeight.w700,
-              color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+              color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
             ),
           ),
         ),
@@ -800,7 +800,7 @@ class _ScanScreenState extends State<ScanScreen> {
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: cs.onPrimary,
+                    color: cs.onPrimaryContainer,
                   ),
                 ),
               ),

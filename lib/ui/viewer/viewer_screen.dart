@@ -461,14 +461,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.share, size: 22, color: cs.onPrimary),
+                        Icon(Icons.share, size: 22, color: cs.onPrimaryContainer),
                         const SizedBox(width: 8),
                         Text(
                           isPdf ? "PDF'i paylaş" : 'Görselleri paylaş',
                           style: TextStyle(
                             fontSize: 15,
                             fontWeight: FontWeight.w600,
-                            color: cs.onPrimary,
+                            color: cs.onPrimaryContainer,
                           ),
                         ),
                       ],
@@ -767,7 +767,7 @@ class _RenameSheetState extends State<_RenameSheet> {
       title: 'Belgeyi yeniden adlandır',
       confirmLabel: 'Kaydet',
       confirmColor: cs.primaryContainer,
-      confirmTextColor: cs.onPrimary,
+      confirmTextColor: cs.onPrimaryContainer,
       onConfirm: _controller.text.trim().isEmpty ? null : _submit,
       body: TextField(
         controller: _controller,

@@ -304,14 +304,14 @@ class _CropScreenState extends State<CropScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.check, size: 22, color: cs.onPrimary),
+                      Icon(Icons.check, size: 22, color: cs.onPrimaryContainer),
                       const SizedBox(width: 8),
                       Text(
                         'Kırpmayı uygula',
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w600,
-                          color: cs.onPrimary,
+                          color: cs.onPrimaryContainer,
                         ),
                       ),
                     ],

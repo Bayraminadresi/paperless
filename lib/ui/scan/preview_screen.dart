@@ -958,14 +958,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(actionIcon, size: 22, color: cs.onPrimary),
+                          Icon(actionIcon, size: 22, color: cs.onPrimaryContainer),
                           const SizedBox(width: 8),
                           Text(
                             actionLabel,
                             style: TextStyle(
                               fontSize: 15,
                               fontWeight: FontWeight.w600,
-                              color: cs.onPrimary,
+                              color: cs.onPrimaryContainer,
                             ),
                           ),
                         ],
@@ -1371,7 +1371,7 @@ class _Chip extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
-                color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
               ),
             ),
           ),
@@ -1399,7 +1399,7 @@ class _BarButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final bg = primary ? cs.primaryContainer : cs.surfaceContainerHigh;
-    final fg = primary ? cs.onPrimary : cs.onSurface;
+    final fg = primary ? cs.onPrimaryContainer : cs.onSurface;
 
     return Container(
       height: 56,
