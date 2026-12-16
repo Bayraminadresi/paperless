@@ -9,6 +9,14 @@ import 'package:opencv_dart/opencv_dart.dart' as cv;
 import 'session.dart' show EditFilter;
 
 class CvService {
+  /// Kırpmasız sayfa: görüntünün dört köşesi.
+  static const List<Offset> fullPage = [
+    Offset(0, 0),
+    Offset(1, 0),
+    Offset(1, 1),
+    Offset(0, 1),
+  ];
+
   CvService._();
 
   /// Belge köşelerini bulur: normalize (0–1), sıra: sol-üst, sağ-üst, sağ-alt, sol-alt.
@@ -248,11 +256,13 @@ class CvService {
 
   /// Normalize köşelerle perspektifi düzeltir, JPEG (kalite 90) olarak [outPath]'e yazar.
   /// Köşe sırası: sol-üst, sağ-üst, sağ-alt, sol-alt. En uzun kenar ≤ 3508.
+  /// [turns]: sonucun saat yönünde çeyrek tur sayısı.
   static Future<String> warp(
     String imagePath,
     List<Offset> corners,
-    String outPath,
-  ) async {
+    String outPath, {
+    int turns = 0,
+  }) async {
     cv.Mat? src;
     cv.Mat? matrix;
     cv.Mat? dst;
@@ -265,7 +275,14 @@ class CvService {
 
       final w = src.cols.toDouble();
       final h = src.rows.toDouble();
-      final p = [for (final c in corners) Offset(c.dx * w, c.dy * h)];
+      // Döndürme: çıktının sol-üst köşesi olarak bir önceki köşeden başla.
+      final p = [
+        for (var i = 0; i < 4; i++)
+          Offset(
+            corners[(i - turns) % 4].dx * w,
+            corners[(i - turns) % 4].dy * h,
+          ),
+      ];
 
       double outW = math.max((p[0] - p[1]).distance, (p[3] - p[2]).distance);
       double outH = math.max((p[0] - p[3]).distance, (p[1] - p[2]).distance);

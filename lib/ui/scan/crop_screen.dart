@@ -122,12 +122,17 @@ class _CropScreenState extends State<CropScreen> {
       final dir = await Services.files.sessionDir();
       await dir.create(recursive: true);
       final outPath = '${dir.path}${Platform.pathSeparator}cropped_${_page.id}.jpg';
-      await CvService.warp(_page.rawPath, corners, outPath);
+      await CvService.warp(
+        _page.rawPath,
+        corners,
+        outPath,
+        turns: _page.turns,
+      );
       _page.croppedPath = outPath;
       _page.editedPath = null;
       _page.edit = EditState();
       // Aynı dosya yolu yeniden yazıldığı için eski görüntü önbelleğini temizle.
-      await FileImage(File(outPath)).evict();
+      PaintingBinding.instance.imageCache.clear();
       if (!mounted) return;
       final session = ScanSession.instance;
       if (session.mode == ScanMode.idCard && session.idStep != IdStep.done) {

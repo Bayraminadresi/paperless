@@ -1,8 +1,9 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:paperless/data/document_files.dart';
 import 'package:paperless/data/models.dart';
-import 'package:paperless/data/pdf_exporter.dart';
+import 'package:paperless/scan/cv_service.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
@@ -25,6 +26,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   bool _loading = true;
   int _index = 0;
   int _bytes = 0;
+  bool _rotating = false;
   PageController _pageCtl = PageController();
 
   @override
@@ -111,6 +113,38 @@ class _ViewerScreenState extends State<ViewerScreen> {
     } catch (_) {}
   }
 
+  /// Görüntülenen sayfayı saat yönünde 90° döndürüp kaydeder.
+  Future<void> _rotatePage() async {
+    final scan = _scan;
+    if (scan == null || _pages.isEmpty || _rotating || _loading) return;
+    _rotating = true;
+    final index = _index;
+    try {
+      final dir = await Services.files.sessionDir();
+      final out = '${dir.path}${Platform.pathSeparator}'
+          'rotated_${DateTime.now().microsecondsSinceEpoch}.jpg';
+      await CvService.warp(
+        _pages[index].imagePath,
+        CvService.fullPage,
+        out,
+        turns: 1,
+      );
+      if (!mounted) return;
+      final ordered = _pages.map((pg) => pg.imagePath).toList();
+      ordered[index] = out;
+      await _savePages(scan, ordered, keepIndex: index);
+    } catch (e) {
+      _snack('Döndürülemedi: $e');
+    } finally {
+      _rotating = false;
+    }
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
   Future<void> _savePages(
     ScanRec scan,
     List<String> ordered, {
@@ -119,14 +153,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
     setState(() => _loading = true);
     try {
       final paths = await Services.files.reindexPages(scan.id, ordered);
-      if (scan.format == 'PDF') {
-        final dir = await Services.files.scanDir(scan.id);
-        await PdfExporter.create(
-          paths,
-          File('${dir.path}${Platform.pathSeparator}document.pdf'),
-        );
-      }
-      await Services.repo.replacePages(scan.id, paths);
+      final ocr = await DocumentFiles.write(
+        scanId: scan.id,
+        format: scan.format,
+        pagePaths: paths,
+        recognize: scan.ocrText != null,
+      );
+      await Services.repo.replacePages(scan.id, paths, ocrText: ocr.text);
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (e) {
@@ -174,6 +207,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       isScrollControlled: true,
       builder: (_) => _OcrSheet(
         scanId: scan.id,
+        format: scan.format,
         initialText: scan.ocrText,
         paths: _pages.map((p) => p.imagePath).toList(),
       ),
@@ -187,8 +221,19 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (scan == null || _pages.isEmpty) return;
     final List<XFile> files;
     if (scan.format == 'PDF') {
-      final dir = await Services.files.scanDir(scan.id);
-      files = [XFile('${dir.path}${Platform.pathSeparator}document.pdf')];
+      // Eski sürümde kaydedilmiş PDF'lere metin katmanını ilk paylaşımda ekle.
+      try {
+        if (await DocumentFiles.needsTextLayer(scan)) {
+          _snack('PDF aranabilir hale getiriliyor…');
+          await DocumentFiles.addTextLayer(
+            scan.id,
+            _pages.map((p) => p.imagePath).toList(),
+          );
+        }
+      } catch (_) {
+        // Metin katmanı eklenemezse mevcut PDF paylaşılır.
+      }
+      files = [XFile((await DocumentFiles.pdfOf(scan.id)).path)];
     } else {
       files = _pages.map((p) => XFile(p.imagePath)).toList();
     }
@@ -313,6 +358,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       switch (v) {
                         case 'edit':
                           _editPages();
+                        case 'rotate':
+                          _rotatePage();
                         case 'add':
                           _addPages();
                         case 'text':
@@ -325,6 +372,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       PopupMenuItem(
                         value: 'edit',
                         child: _MenuRow(Icons.reorder, 'Sayfaları düzenle'),
+                      ),
+                      PopupMenuItem(
+                        value: 'rotate',
+                        child: _MenuRow(
+                          Icons.rotate_90_degrees_cw_outlined,
+                          'Sayfayı döndür',
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'add',
@@ -771,11 +825,13 @@ class _DeleteSheet extends StatelessWidget {
 
 class _OcrSheet extends StatefulWidget {
   final String scanId;
+  final String format;
   final String? initialText;
   final List<String> paths;
 
   const _OcrSheet({
     required this.scanId,
+    required this.format,
     required this.initialText,
     required this.paths,
   });
@@ -799,7 +855,14 @@ class _OcrSheetState extends State<_OcrSheet> {
       _error = null;
     });
     try {
-      final text = (await Services.ocr.recognize(widget.paths)).trim();
+      final ocr = await DocumentFiles.write(
+        scanId: widget.scanId,
+        format: widget.format,
+        pagePaths: widget.paths,
+        recognize: true,
+      );
+      if (ocr.failed) throw Exception('OCR');
+      final text = ocr.text ?? '';
       if (text.isEmpty) {
         if (!mounted) return;
         setState(() {

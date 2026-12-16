@@ -172,14 +172,17 @@ class ImageOps {
         sigCodec.dispose();
         final dw = sig.width * w;
         final dh = dw * sigImg.height / sigImg.width;
+        canvas.save();
+        canvas.translate(sig.cx * w, sig.cy * h);
+        canvas.rotate(sig.turns * math.pi / 2);
         canvas.drawImageRect(
           sigImg,
           ui.Rect.fromLTWH(
               0, 0, sigImg.width.toDouble(), sigImg.height.toDouble()),
-          ui.Rect.fromCenter(
-              center: ui.Offset(sig.cx * w, sig.cy * h), width: dw, height: dh),
+          ui.Rect.fromCenter(center: ui.Offset.zero, width: dw, height: dh),
           ui.Paint()..filterQuality = ui.FilterQuality.high,
         );
+        canvas.restore();
         sigImg.dispose();
       }
 

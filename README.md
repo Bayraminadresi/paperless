@@ -8,10 +8,10 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 
 ## Özellikler
 
-- Kamera ile tarama (otomatik / manuel çekim, meşale) veya galeriden içe aktarma
+- Kamera ile tarama (otomatik / manuel çekim, meşale) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak)
 - Belge kenarı algılama ve perspektif düzeltme (OpenCV)
-- Düzenleme araçları ve çok sayfalı belge oluşturma
-- PDF veya JPG olarak kaydetme, paylaşma
+- Düzenleme araçları, sayfa döndürme ve çok sayfalı belge oluşturma
+- PDF veya JPG olarak kaydetme, paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
 - Klasörler, arama ve belge modları (Belge, Kartvizit, Beyaz Tahta, Fiş)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
 - OCR (isteğe bağlı): belgedeki metni cihazda tanıma; önizlemede metin kutularını seçip kopyalama

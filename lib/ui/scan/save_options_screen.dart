@@ -2,8 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:paperless/data/document_files.dart';
 import 'package:paperless/data/models.dart';
-import 'package:paperless/data/pdf_exporter.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/widgets/new_folder_dialog.dart';
@@ -23,7 +23,8 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
   final _nameController = TextEditingController();
   String _format = 'PDF';
   bool _saving = false;
-  bool _runOcr = false;
+  String _progress = '';
+  bool _runOcr = true;
   String? _error;
   List<FolderRec> _folders = [];
   String? _folderId;
@@ -61,6 +62,10 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
     super.dispose();
   }
 
+  void _showProgress(int page, int total) {
+    if (mounted) setState(() => _progress = 'Metin tanınıyor ($page/$total)');
+  }
+
   String _two(int n) => n.toString().padLeft(2, '0');
 
   String _defaultName() {
@@ -72,8 +77,12 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
 
   Future<void> _loadDefaultFormat() async {
     final value = await Services.settings.get('default_format', 'PDF');
+    final ocr = await Services.settings.get('run_ocr', 'true');
     if (!mounted) return;
-    setState(() => _format = value == 'JPG' ? 'JPG' : 'PDF');
+    setState(() {
+      _format = value == 'JPG' ? 'JPG' : 'PDF';
+      _runOcr = ocr != 'false';
+    });
   }
 
   Future<void> _save() async {
@@ -91,23 +100,13 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
     try {
       final sources = session.pages.map((e) => e.finalPath).toList();
       final paths = await Services.files.savePages(scanId, sources);
-      if (_format == 'PDF') {
-        final dir = await Services.files.scanDir(scanId);
-        await PdfExporter.create(
-          paths,
-          File(p.join(dir.path, 'document.pdf')),
-        );
-      }
-      String? ocrText;
-      var ocrFailed = false;
-      if (_runOcr) {
-        try {
-          ocrText = await Services.ocr.recognize(paths);
-        } catch (_) {
-          ocrText = null;
-          ocrFailed = true;
-        }
-      }
+      final ocr = await DocumentFiles.write(
+        scanId: scanId,
+        format: _format,
+        pagePaths: paths,
+        recognize: _runOcr,
+        onPage: (n) => _showProgress(n, paths.length),
+      );
       await Services.repo.createScan(
         id: scanId,
         title: title,
@@ -115,7 +114,7 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
         mode: session.mode,
         folderId: _folderId,
         pagePaths: paths,
-        ocrText: ocrText,
+        ocrText: ocr.text,
       );
       final mode = session.mode;
       await session.clear();
@@ -125,7 +124,7 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
       messenger.showSnackBar(
         SnackBar(
           content: Text(
-            ocrFailed
+            ocr.failed
                 ? 'Kaydedildi, metin tanıma başarısız'
                 : 'Kaydedildi (${mode.label})',
           ),
@@ -165,13 +164,15 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
         n++;
       }
       final all = [...existing.map((e) => e.imagePath), ...newPaths];
-      if (scan.format == 'PDF') {
-        await PdfExporter.create(
-          all,
-          File(p.join(dir.path, 'document.pdf')),
-        );
-      }
-      await Services.repo.replacePages(scanId, all);
+      // Belgenin metni tanınmışsa yeni sayfalarla birlikte yeniden tanınır.
+      final ocr = await DocumentFiles.write(
+        scanId: scanId,
+        format: scan.format,
+        pagePaths: all,
+        recognize: scan.ocrText != null,
+        onPage: (n) => _showProgress(n, all.length),
+      );
+      await Services.repo.replacePages(scanId, all, ocrText: ocr.text);
       await session.clear();
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
@@ -264,10 +265,19 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
             const SizedBox(height: 8),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('OCR çalıştır'),
-              subtitle: const Text('Metni tanır, aramada kullanılır'),
+              title: const Text('Metni tanı (OCR)'),
+              subtitle: Text(
+                _format == 'PDF'
+                    ? "PDF'in içinde arama ve kopyalama yapılabilir"
+                    : 'Uygulamadaki aramada kullanılır',
+              ),
               value: _runOcr,
-              onChanged: _saving ? null : (v) => setState(() => _runOcr = v),
+              onChanged: _saving
+                  ? null
+                  : (v) {
+                      setState(() => _runOcr = v);
+                      Services.settings.set('run_ocr', v ? 'true' : 'false');
+                    },
             ),
             ],
             if (append && _error != null) ...[
@@ -276,7 +286,13 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
             ],
             const SizedBox(height: 32),
             if (_saving)
-              const Center(child: CircularProgressIndicator())
+              Column(
+                children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 12),
+                  Text(_progress.isEmpty ? 'Kaydediliyor…' : _progress),
+                ],
+              )
             else
               FilledButton.icon(
                 onPressed: appendId != null ? () => _append(appendId) : _save,

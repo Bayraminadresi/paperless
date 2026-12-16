@@ -77,8 +77,8 @@ class _SignaturePlacerState extends State<SignaturePlacer> {
         it.cx * widget.pageSize.width,
         it.cy * widget.pageSize.height,
       ),
-      width: w,
-      height: h,
+      width: it.turns.isOdd ? h : w,
+      height: it.turns.isOdd ? w : h,
     );
   }
 
@@ -145,10 +145,13 @@ class _SignaturePlacerState extends State<SignaturePlacer> {
                       border: Border.all(color: cs.primary, width: 1.5),
                     )
                   : null,
-              child: Image.file(
-                File(it.imagePath),
-                fit: BoxFit.fill,
-                gaplessPlayback: true,
+              child: RotatedBox(
+                quarterTurns: it.turns,
+                child: Image.file(
+                  File(it.imagePath),
+                  fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                ),
               ),
             ),
           ),

@@ -349,17 +349,89 @@ class _ScanScreenState extends State<ScanScreen> {
     if (_busy) return;
     setState(() => _busy = true);
     int? index;
+    var imported = false;
     try {
-      final picked = await ImagePicker().pickImage(source: ImageSource.gallery);
-      if (picked != null) {
-        index = await _copyToSession(picked.path);
+      // Kimlik kartında yüzler sırayla, tek tek alınır.
+      final single =
+          _session.mode == ScanMode.idCard && _session.idStep != IdStep.done;
+      final List<XFile> picked;
+      if (single) {
+        final one = await ImagePicker().pickImage(source: ImageSource.gallery);
+        picked = [?one];
+      } else {
+        picked = await ImagePicker().pickMultiImage();
+      }
+      if (picked.length == 1) {
+        index = await _copyToSession(picked.first.path);
+      } else if (picked.length > 1 && mounted) {
+        imported = await _importAll([for (final f in picked) f.path]);
       }
     } catch (e) {
-      if (mounted) _snack('Galeri açılamadı: $e');
+      if (mounted) _snack('Galeriden alınamadı: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (index != null && mounted) _openTemp(index);
+    if (!mounted) return;
+    if (index != null) {
+      _openTemp(index);
+    } else if (imported) {
+      _openPages();
+    }
+  }
+
+  /// Birden çok görüntüyü sırayla ekler; her biri kırpma ekranı açılmadan
+  /// otomatik kırpılır (kenar bulunamazsa tam sayfa). Eklenen varsa true döner.
+  Future<bool> _importAll(List<String> paths) async {
+    final done = ValueNotifier<int>(0);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: ValueListenableBuilder<int>(
+            valueListenable: done,
+            builder: (_, n, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: n / paths.length),
+                const SizedBox(height: 16),
+                Text('Sayfalar hazırlanıyor ($n/${paths.length})'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    navigator.push(dialog);
+    var failed = 0;
+    try {
+      final detect =
+          await Services.settings.get('auto_detect', 'true') != 'false';
+      final dir = await Services.files.sessionDir();
+      for (final path in paths) {
+        PageDraft? page;
+        try {
+          page = _session.pages[await _copyToSession(path)];
+          final quad =
+              detect ? await CvService.detectQuad(page.rawPath) : null;
+          final corners = quad ?? CvService.fullPage;
+          final out = p.join(dir.path, 'cropped_${page.id}.jpg');
+          await CvService.warp(page.rawPath, corners, out);
+          page.corners = List.of(corners);
+          page.croppedPath = out;
+        } catch (_) {
+          failed++;
+          if (page != null) _session.removeAt(_session.pages.indexOf(page));
+        }
+        done.value++;
+      }
+    } finally {
+      if (dialog.isActive) navigator.removeRoute(dialog);
+    }
+    if (failed > 0 && mounted) _snack('$failed görüntü açılamadı');
+    return failed < paths.length;
   }
 
   Future<void> _confirmExit() async {

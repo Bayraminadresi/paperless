@@ -116,8 +116,12 @@ class ScanRepo {
   }
 
   /// Replaces all pages of a scan (after delete/reorder) and refreshes
-  /// pageCount, coverPath; OCR text is cleared and the scan marked pending.
-  Future<void> replacePages(String scanId, List<String> pagePaths) async {
+  /// pageCount, coverPath; OCR text becomes [ocrText] (null clears it).
+  Future<void> replacePages(
+    String scanId,
+    List<String> pagePaths, {
+    String? ocrText,
+  }) async {
     final db = await _db;
     await db.transaction((txn) async {
       await txn.delete('pages', where: 'scanId = ?', whereArgs: [scanId]);
@@ -135,7 +139,7 @@ class ScanRepo {
         {
           'pageCount': pagePaths.length,
           'coverPath': pagePaths.isEmpty ? null : pagePaths.first,
-          'ocrText': null,
+          'ocrText': ocrText,
           'updatedAt': _now(),
         },
         where: 'id = ?',

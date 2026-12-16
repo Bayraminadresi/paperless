@@ -1,5 +1,5 @@
 import 'dart:io';
-import 'dart:ui' show Offset;
+import 'dart:ui' show Offset, Size;
 
 import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
@@ -30,12 +30,54 @@ class SignaturePlacement {
   double cy;
   double width;
 
+  /// Saat yönünde çeyrek tur sayısı (0–3); sayfa döndürülünce artar.
+  int turns;
+
   SignaturePlacement({
     required this.imagePath,
     this.cx = 0.5,
     this.cy = 0.5,
     this.width = 0.35,
+    this.turns = 0,
   });
+
+  SignaturePlacement copy() => SignaturePlacement(
+        imagePath: imagePath,
+        cx: cx,
+        cy: cy,
+        width: width,
+        turns: turns,
+      );
+}
+
+/// Sayfa saat yönünde 90° dönünce çizim ve imzaların yeni yerleri.
+/// `oldSize` sayfanın dönmeden önceki piksel boyutu.
+class PageRotation {
+  PageRotation._();
+
+  static List<Stroke> strokes(List<Stroke> items, Size oldSize) => [
+        for (final s in items)
+          Stroke(
+            color: s.color,
+            width: s.width * oldSize.width / oldSize.height,
+            points: [for (final p in s.points) Offset(1 - p.dy, p.dx)],
+          ),
+      ];
+
+  static List<SignaturePlacement> signatures(
+    List<SignaturePlacement> items,
+    Size oldSize,
+  ) =>
+      [
+        for (final s in items)
+          SignaturePlacement(
+            imagePath: s.imagePath,
+            cx: 1 - s.cy,
+            cy: s.cx,
+            width: s.width * oldSize.width / oldSize.height,
+            turns: (s.turns + 1) % 4,
+          ),
+      ];
 }
 
 class EditState {
@@ -53,6 +95,9 @@ class PageDraft {
   final String rawPath;
   List<Offset>? corners; // normalize 0–1: sol-üst, sağ-üst, sağ-alt, sol-alt
   String? croppedPath;
+
+  /// Saat yönünde çeyrek tur sayısı (0–3). Yeniden kırpınca korunur.
+  int turns = 0;
   String? editedPath;
   EditState edit = EditState();
 
@@ -104,6 +149,9 @@ class ScanSession extends ChangeNotifier {
     notifyListeners();
     return pages.length - 1;
   }
+
+  /// Sayfa görüntüsü değişince listeleri (küçük resimler) yeniler.
+  void pageChanged() => notifyListeners();
 
   void removeAt(int index) {
     pages.removeAt(index);

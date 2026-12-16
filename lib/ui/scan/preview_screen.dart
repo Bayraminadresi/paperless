@@ -32,7 +32,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   static const List<int> _penColors = [0xFF0B6BCB, 0xFFBA1A1A, 0xFF191C1D];
 
   late final PageDraft _page = ScanSession.instance.pages[widget.pageIndex];
-  late final String _src = _page.croppedPath ?? _page.rawPath;
+  late String _src = _page.croppedPath ?? _page.rawPath;
 
   // Düzenleme durumu
   late EditFilter _filter = _page.edit.filter;
@@ -44,14 +44,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   );
   late double _wmOpacity = _page.edit.watermarkOpacity;
   late List<Stroke> _strokes = List.of(_page.edit.strokes);
-  late List<SignaturePlacement> _signatures = _page.edit.signatures
-      .map((s) => SignaturePlacement(
-            imagePath: s.imagePath,
-            cx: s.cx,
-            cy: s.cy,
-            width: s.width,
-          ))
-      .toList();
+  late List<SignaturePlacement> _signatures =
+      _page.edit.signatures.map((s) => s.copy()).toList();
   int _penColor = _penColors.first;
   double _strokeWidth = 0.006;
 
@@ -69,6 +63,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
   Uint8List? _bytes; // filtrelenmiş görüntü; null ise orijinal dosya gösterilir
   Size? _imageSize;
   bool _processing = false;
+  bool _rotating = false;
+  Future<void> _rotation = Future.value();
   bool _baseBusy = false;
   bool _baseDirty = false;
 
@@ -160,6 +156,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Future<void> _flush() async {
+    await _rotation;
+    await _flushEdits();
+  }
+
+  Future<void> _flushEdits() async {
     if (_dirty) {
       await _commit();
     } else {
@@ -170,14 +171,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   Future<void> _doCommit() async {
     final wm = _wmOn ? _wmCtl.text.trim() : '';
     final strokes = List<Stroke>.of(_strokes);
-    final signatures = _signatures
-        .map((s) => SignaturePlacement(
-              imagePath: s.imagePath,
-              cx: s.cx,
-              cy: s.cy,
-              width: s.width,
-            ))
-        .toList();
+    final signatures = _signatures.map((s) => s.copy()).toList();
     final hasEdits = _filterActive ||
         wm.isNotEmpty ||
         strokes.isNotEmpty ||
@@ -193,6 +187,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
     if (!hasEdits) {
       _page.editedPath = null;
+      ScanSession.instance.pageChanged();
       return;
     }
     try {
@@ -210,21 +205,73 @@ class _PreviewScreenState extends State<PreviewScreen> {
         signatures: signatures,
       );
       final dir = await Services.files.sessionDir();
-      final path = '${dir.path}${Platform.pathSeparator}edited_${_page.id}.jpg';
+      // Her kayıtta yeni ad: aynı yolda küçük resimler eski görüntüyü tutar.
+      final path = '${dir.path}${Platform.pathSeparator}'
+          'edited_${_page.id}_${DateTime.now().microsecondsSinceEpoch}.jpg';
       await File(path).writeAsBytes(out, flush: true);
-      await FileImage(File(path)).evict();
       _page.editedPath = path;
+      ScanSession.instance.pageChanged();
     } catch (e) {
       _snack('Uygulanamadı: $e');
     }
   }
 
+  // ------------------------------------------------------------ döndürme
+
+  void _startRotate() {
+    if (_rotating) return;
+    _rotation = _rotate();
+  }
+
+  /// Sayfayı saat yönünde 90° döndürür. Görüntü her seferinde ham fotoğraftan
+  /// üretilir, art arda döndürmek kaliteyi düşürmez.
+  Future<void> _rotate() async {
+    final oldSize = _imageSize;
+    if (oldSize == null) return;
+    setState(() {
+      _rotating = true;
+      _processing = true;
+      _closeOcrState();
+    });
+    try {
+      await _flushEdits();
+      final turns = (_page.turns + 1) % 4;
+      final dir = await Services.files.sessionDir();
+      final path = '${dir.path}${Platform.pathSeparator}'
+          'cropped_${_page.id}_${DateTime.now().microsecondsSinceEpoch}.jpg';
+      await CvService.warp(
+        _page.rawPath,
+        _page.corners ?? CvService.fullPage,
+        path,
+        turns: turns,
+      );
+      _page.turns = turns;
+      _page.croppedPath = path;
+      _page.editedPath = null;
+      _src = path;
+      _strokes = PageRotation.strokes(_strokes, oldSize);
+      _signatures = PageRotation.signatures(_signatures, oldSize);
+      _bytes = null;
+      await _loadImageSize();
+      if (_filterActive) await _refreshBase();
+      await _commit();
+    } catch (e) {
+      _snack('Döndürülemedi: $e');
+    } finally {
+      _rotating = false;
+      if (mounted) setState(() => _processing = false);
+    }
+  }
+
   // ------------------------------------------------------------ araçlar
 
-  void _openTools() => setState(() {
-        _toolsOpen = true;
-        _closeOcrState();
-      });
+  void _openTools() {
+    if (_rotating) return;
+    setState(() {
+      _toolsOpen = true;
+      _closeOcrState();
+    });
+  }
 
   // ------------------------------------------------------------ OCR
 
@@ -237,7 +284,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   void _closeOcr() => setState(_closeOcrState);
 
   Future<void> _runOcr() async {
-    if (_ocrBusy) return;
+    if (_ocrBusy || _rotating) return;
     setState(() => _ocrBusy = true);
     try {
       final res = await Services.ocr.recognizeBlocks(_src);
@@ -505,6 +552,22 @@ class _PreviewScreenState extends State<PreviewScreen> {
         child: Stack(
           children: [
             Positioned.fill(child: _pageContent()),
+            if (!_toolsOpen && !_ocrOn)
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: Material(
+                  color: cs.primaryContainer,
+                  shape: const CircleBorder(),
+                  elevation: 2,
+                  child: IconButton(
+                    tooltip: 'Sayfayı döndür',
+                    color: cs.onPrimaryContainer,
+                    icon: const Icon(Icons.rotate_90_degrees_cw_outlined),
+                    onPressed: _rotating || _ocrBusy ? null : _startRotate,
+                  ),
+                ),
+              ),
             if (_processing)
               const Positioned(
                 top: 0,
