@@ -12,7 +12,9 @@ class ImageOps {
   ImageOps._();
 
   static Future<ui.Image> _decodeFile(String path) async {
-    final codec = await ui.instantiateImageCodec(await File(path).readAsBytes());
+    final codec = await ui.instantiateImageCodec(
+      await File(path).readAsBytes(),
+    );
     final frame = await codec.getNextFrame();
     codec.dispose();
     return frame.image;
@@ -71,7 +73,10 @@ class ImageOps {
       picture.dispose();
       final data = await result.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw Exception('Görüntü işlenemedi');
-      final png = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final png = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
 
       mat = await cv.imdecodeAsync(png, cv.IMREAD_COLOR);
       params = cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, 90]);
@@ -135,7 +140,9 @@ class ImageOps {
         canvas.translate(w / 2, h / 2);
         canvas.rotate(-30 * math.pi / 180);
         painter.paint(
-            canvas, ui.Offset(-painter.width / 2, -painter.height / 2));
+          canvas,
+          ui.Offset(-painter.width / 2, -painter.height / 2),
+        );
         canvas.restore();
         painter.dispose();
       }
@@ -151,8 +158,9 @@ class ImageOps {
           ..style = ui.PaintingStyle.stroke;
         if (s.points.length == 1) {
           final p = s.points.first;
-          canvas.drawPoints(
-              ui.PointMode.points, [ui.Offset(p.dx * w, p.dy * h)], paint);
+          canvas.drawPoints(ui.PointMode.points, [
+            ui.Offset(p.dx * w, p.dy * h),
+          ], paint);
           continue;
         }
         final path = ui.Path()
@@ -165,8 +173,9 @@ class ImageOps {
 
       // İmzalar: en üstte, şeffaf PNG.
       for (final sig in signatures) {
-        final sigCodec =
-            await ui.instantiateImageCodec(await File(sig.imagePath).readAsBytes());
+        final sigCodec = await ui.instantiateImageCodec(
+          await File(sig.imagePath).readAsBytes(),
+        );
         final sigFrame = await sigCodec.getNextFrame();
         final sigImg = sigFrame.image;
         sigCodec.dispose();
@@ -178,7 +187,11 @@ class ImageOps {
         canvas.drawImageRect(
           sigImg,
           ui.Rect.fromLTWH(
-              0, 0, sigImg.width.toDouble(), sigImg.height.toDouble()),
+            0,
+            0,
+            sigImg.width.toDouble(),
+            sigImg.height.toDouble(),
+          ),
           ui.Rect.fromCenter(center: ui.Offset.zero, width: dw, height: dh),
           ui.Paint()..filterQuality = ui.FilterQuality.high,
         );
@@ -191,7 +204,10 @@ class ImageOps {
       picture.dispose();
       final data = await result.toByteData(format: ui.ImageByteFormat.png);
       if (data == null) throw Exception('Görüntü işlenemedi');
-      final png = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final png = data.buffer.asUint8List(
+        data.offsetInBytes,
+        data.lengthInBytes,
+      );
 
       mat = await cv.imdecodeAsync(png, cv.IMREAD_COLOR);
       params = cv.VecI32.fromList([cv.IMWRITE_JPEG_QUALITY, 90]);

@@ -11,16 +11,16 @@ typedef GrayImage = ({Uint8List bytes, int width, int height});
 /// Bir görüntüde bulunan kitap sayfaları (soldan sağa) ve özetleri.
 class BookView {
   BookView(this.image, this.pages)
-      : signatures = [
-          for (final p in pages)
-            PageSignature.fromLuma(
-              image.bytes,
-              image.width,
-              image.height,
-              image.width,
-              p.text,
-            ),
-        ];
+    : signatures = [
+        for (final p in pages)
+          PageSignature.fromLuma(
+            image.bytes,
+            image.width,
+            image.height,
+            image.width,
+            p.text,
+          ),
+      ];
 
   final GrayImage image;
   final List<BookPage> pages;
@@ -122,7 +122,8 @@ GrayImage uprightGray(
         continue;
       }
       final x2 = math.min(lastX, sx + half), y2 = math.min(lastY, sy + half);
-      out[y * w + x] = (src[sy * stride + sx] +
+      out[y * w + x] =
+          (src[sy * stride + sx] +
               src[sy * stride + x2] +
               src[y2 * stride + sx] +
               src[y2 * stride + x2]) >>
@@ -162,19 +163,18 @@ Future<BookFrame> bookFrameInBackground(
   List<PageSignature> last,
   List<PageSignature> previous,
   List<BookPage> previousPages,
-) =>
-    Isolate.run(
-      () => analyzeBookFrame(
-        luma,
-        width,
-        height,
-        stride,
-        turns,
-        last,
-        previous,
-        previousPages,
-      ),
-    );
+) => Isolate.run(
+  () => analyzeBookFrame(
+    luma,
+    width,
+    height,
+    stride,
+    turns,
+    last,
+    previous,
+    previousPages,
+  ),
+);
 
 /// Çekilen fotoğrafın sonucu.
 class BookPhoto {
@@ -213,8 +213,7 @@ Future<BookPhoto> bookPhotoInBackground(
   GrayImage image,
   List<PageSignature> live,
   List<List<PageSignature>> known,
-) =>
-    Isolate.run(() => analyzeBookPhoto(image, live, known));
+) => Isolate.run(() => analyzeBookPhoto(image, live, known));
 
 BookFrame analyzeBookFrame(
   Uint8List luma,
@@ -226,14 +225,16 @@ BookFrame analyzeBookFrame(
   List<PageSignature> previous,
   List<BookPage> previousPages,
 ) {
-  final view =
-      BookView.of(uprightGray(luma, width, height, stride, turns, 1280));
+  final view = BookView.of(
+    uprightGray(luma, width, height, stride, turns, 1280),
+  );
   final showsLast = view.shows(last);
   return BookFrame(
     pages: view.pages,
     signatures: view.signatures,
     showsLast: showsLast,
-    steady: !showsLast &&
+    steady:
+        !showsLast &&
         previous.length == view.pages.length &&
         (_inPlace(view.pages, previousPages) || view.shows(previous)),
   );

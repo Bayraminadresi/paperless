@@ -33,9 +33,7 @@ class _Line {
 }
 
 class _BookDetector {
-  _BookDetector(this.g, this.w, this.h)
-      : cw = w ~/ _cell,
-        ch = h ~/ _cell;
+  _BookDetector(this.g, this.w, this.h) : cw = w ~/ _cell, ch = h ~/ _cell;
 
   final Uint8List g;
   final int w, h, cw, ch;
@@ -43,6 +41,44 @@ class _BookDetector {
   late final Uint8List bright; // yerel kâğıt parlaklığı
 
   List<BookPage> run() {
+    final pages = _pages();
+    // Doku (halı, kumaş, gürültü) yazı gibi görünebilir; satır satır
+    // dizilmediği için burada elenir.
+    return pages.every((p) => _hasLines(p.text)) ? pages : const [];
+  }
+
+  /// Yazı satırlar hâlinde: satır boyunca mürekkep, aralarda boşluk.
+  bool _hasLines(List<Offset> q) {
+    final c = [for (final o in q) Offset(o.dx * w, o.dy * h)];
+    final rows = math.max(
+      20,
+      (((c[3] - c[0]).distance + (c[2] - c[1]).distance) / 2).round(),
+    );
+    final profile = <int>[];
+    for (var r = 0; r < rows; r++) {
+      final v = (r + 0.5) / rows;
+      final a = Offset.lerp(c[0], c[3], v)!, b = Offset.lerp(c[1], c[2], v)!;
+      var n = 0;
+      for (var k = 0; k < 80; k++) {
+        final p = Offset.lerp(a, b, (k + 0.5) / 80)!;
+        final x = p.dx.round(), y = p.dy.round();
+        if (x >= 0 && y >= 0 && x < w && y < h) n += ink[y * w + x];
+      }
+      profile.add(n);
+    }
+    final sorted = [...profile]..sort();
+    final full = sorted[(sorted.length * 0.8).floor()];
+    if (full < 6) return false;
+    final gaps = profile.where((n) => n <= full * 0.3).length;
+    final lines = profile.where((n) => n >= full * 0.6).length;
+    // Dokuda boşluk satırı az, mürekkepli satır çoktur.
+    return gaps >= rows * 0.12 &&
+        lines >= rows * 0.2 &&
+        lines <= rows * 0.72 &&
+        gaps + rows - lines >= rows * 0.55;
+  }
+
+  List<BookPage> _pages() {
     _findInk();
     final text = _textCells();
     final block = _mainBlock(text);
@@ -57,8 +93,11 @@ class _BookDetector {
       final only = left ?? right;
       if (only == null) return const [];
       return [
-        _withMargins(only, left == null ? split : null,
-            left == null ? null : split),
+        _withMargins(
+          only,
+          left == null ? split : null,
+          left == null ? null : split,
+        ),
       ];
     }
     // Yarısı boş sayfa, yanındaki dolu sayfanın boyunu alır.
@@ -202,8 +241,7 @@ class _BookDetector {
     if (main.area < cw * ch * 0.025) return null;
     final keep = {main.id};
     for (final b in blocks.skip(1)) {
-      final overlap =
-          math.min(main.y1, b.y1) - math.max(main.y0, b.y0) + 1;
+      final overlap = math.min(main.y1, b.y1) - math.max(main.y0, b.y0) + 1;
       final gap = math.max(main.x0 - b.x1, b.x0 - main.x1);
       if (b.area > main.area * 0.06 &&
           overlap > (b.y1 - b.y0 + 1) * 0.6 &&
@@ -211,7 +249,9 @@ class _BookDetector {
         keep.add(b.id);
       }
     }
-    return Uint8List.fromList([for (final l in label) keep.contains(l) ? 1 : 0]);
+    return Uint8List.fromList([
+      for (final l in label) keep.contains(l) ? 1 : 0,
+    ]);
   }
 
   (double, double, double, double) _bounds(Uint8List m) {
@@ -247,9 +287,7 @@ class _BookDetector {
     }
     final average = total / cells;
     final rows = <int>[for (var y = y0.toInt(); y < math.min(h, y1); y += 3) y];
-    final sums = [
-      for (final y in rows) _prefix(y),
-    ];
+    final sums = [for (final y in rows) _prefix(y)];
     var best = double.infinity;
     _Line? line;
     // Kıvrım satırlara diktir; eğimi yazının kendisinden gelir.
@@ -264,7 +302,8 @@ class _BookDetector {
           if (a < b) hits += sums[i][b] - sums[i][a];
         }
         final off = ((c - x0) / bw - 0.5).abs();
-        final cost = hits / (rows.length * (2 * band + 1)) / average +
+        final cost =
+            hits / (rows.length * (2 * band + 1)) / average +
             off * 0.8 +
             (slope - upright).abs() * 2;
         if (cost < best) {
@@ -355,13 +394,15 @@ class _BookDetector {
       left: from ?? _support(left, -1, tilt),
       right: to ?? _support(right, 1, tilt),
       top: _support(
-          [for (final e in columns.entries) ((e.key + 0.5) * _cell, e.value.$1)],
-          -1,
-          -tilt),
+        [for (final e in columns.entries) ((e.key + 0.5) * _cell, e.value.$1)],
+        -1,
+        -tilt,
+      ),
       bottom: _support(
-          [for (final e in columns.entries) ((e.key + 0.5) * _cell, e.value.$2)],
-          1,
-          -tilt),
+        [for (final e in columns.entries) ((e.key + 0.5) * _cell, e.value.$2)],
+        1,
+        -tilt,
+      ),
     );
   }
 
@@ -375,8 +416,7 @@ class _BookDetector {
     var best = double.infinity;
     var line = const _Line(0, 0);
     final rest = Float64List(points.length);
-    final mean =
-        points.fold<double>(0, (s, p) => s + p.$1) / points.length;
+    final mean = points.fold<double>(0, (s, p) => s + p.$1) / points.length;
     for (var s = -24; s <= 24; s++) {
       final slope = s * 0.0125;
       var sum = 0.0;
@@ -411,8 +451,9 @@ class _BookDetector {
       left: page.left,
       right: page.right,
       top: page.top(x) > other.top(x) ? extend(other.top) : page.top,
-      bottom:
-          page.bottom(x) < other.bottom(x) ? extend(other.bottom) : page.bottom,
+      bottom: page.bottom(x) < other.bottom(x)
+          ? extend(other.bottom)
+          : page.bottom,
     );
   }
 
@@ -433,8 +474,14 @@ class _BookDetector {
     final paper = samples[samples.length ~/ 2];
 
     /// Kenarı kâğıt bitene kadar dışarı iter.
-    _Line grow(_Line side, bool vertical, int sign, double t0, double t1,
-        double limit) {
+    _Line grow(
+      _Line side,
+      bool vertical,
+      int sign,
+      double t0,
+      double t1,
+      double limit,
+    ) {
       var d = 0.0;
       while (d < limit) {
         final next = d + 2;
@@ -452,17 +499,19 @@ class _BookDetector {
     }
 
     final page = _Sides(
-      left: leftLimit ??
+      left:
+          leftLimit ??
           grow(text.left, true, -1, c[0].dy, c[3].dy, width * 0.16),
-      right: rightLimit ??
+      right:
+          rightLimit ??
           grow(text.right, true, 1, c[1].dy, c[2].dy, width * 0.16),
       top: grow(text.top, false, -1, c[0].dx, c[1].dx, height * 0.11),
       bottom: grow(text.bottom, false, 1, c[3].dx, c[2].dx, height * 0.11),
     );
     List<Offset> norm(List<Offset> q) => [
-          for (final o in q)
-            Offset((o.dx / w).clamp(0.0, 1.0), (o.dy / h).clamp(0.0, 1.0)),
-        ];
+      for (final o in q)
+        Offset((o.dx / w).clamp(0.0, 1.0), (o.dy / h).clamp(0.0, 1.0)),
+    ];
     return BookPage(norm(c), norm(page.corners));
   }
 

@@ -61,7 +61,8 @@ class ScanScreen extends StatefulWidget {
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState extends State<ScanScreen>
+    with SingleTickerProviderStateMixin {
   final ScanSession _session = ScanSession.instance;
   CameraController? _controller;
   bool _loading = true;
@@ -99,6 +100,18 @@ class _ScanScreenState extends State<ScanScreen> {
   ];
   List<List<Offset>> _bookQuads = const [];
   int _bookMisses = 0;
+
+  // Çekilen sayfa önce ortada büyük görünür, sonra alttaki şeride iner.
+  // Kitapta önce sol, sonra sağ sayfa sırayla gösterilir.
+  late final AnimationController _fly = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..addStatusListener(_onFlyStatus);
+  final List<PageDraft> _flyQueue = [];
+  PageDraft? _flying;
+
+  /// Şeritte henüz gösterilmeyen (havada ya da sırada bekleyen) sayfalar.
+  final Set<String> _hidden = {};
 
   /// Canlı karenin kısa kenar / uzun kenar oranı.
   double _streamRatio = 3 / 4;
@@ -216,13 +229,11 @@ class _ScanScreenState extends State<ScanScreen> {
     _streaming = false;
     _syncScreenOn();
     _strip.dispose();
+    _fly.dispose();
     final c = _controller;
     if (c != null) {
       // Meşale açık kalmasın: önce kapat, sonra denetleyiciyi bırak.
-      c
-          .setFlashMode(FlashMode.off)
-          .catchError((_) {})
-          .whenComplete(c.dispose);
+      c.setFlashMode(FlashMode.off).catchError((_) {}).whenComplete(c.dispose);
     }
     super.dispose();
   }
@@ -316,7 +327,8 @@ class _ScanScreenState extends State<ScanScreen> {
       final real = screenQuad == null ? null : shown;
       if (continuous) {
         if (_busy || !_continuousActive) return;
-        _streamRatio = math.min(image.width, image.height) /
+        _streamRatio =
+            math.min(image.width, image.height) /
             math.max(image.width, image.height);
         final hint = _scanner.onFrame(
           now,
@@ -416,11 +428,11 @@ class _ScanScreenState extends State<ScanScreen> {
   List<Offset> _toScreen(List<Offset> q) {
     final o = _controller?.description.sensorOrientation ?? 90;
     Offset m(Offset p) => switch (o) {
-          90 => Offset(1 - p.dy, p.dx),
-          180 => Offset(1 - p.dx, 1 - p.dy),
-          270 => Offset(p.dy, 1 - p.dx),
-          _ => p,
-        };
+      90 => Offset(1 - p.dy, p.dx),
+      180 => Offset(1 - p.dx, 1 - p.dy),
+      270 => Offset(p.dy, 1 - p.dx),
+      _ => p,
+    };
     return [for (final p in q) m(p)];
   }
 
@@ -480,7 +492,8 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   void _snack(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _toggleTorch() async {
@@ -520,16 +533,14 @@ class _ScanScreenState extends State<ScanScreen> {
   }
 
   void _openTemp(int index) {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => CropScreen(pageIndex: index)),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => CropScreen(pageIndex: index)));
   }
 
   void _openPages() {
     if (_session.pages.isEmpty) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PagesScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PagesScreen()));
   }
 
   Future<void> _capture() async {
@@ -594,6 +605,7 @@ class _ScanScreenState extends State<ScanScreen> {
           ..croppedPath = photo.path,
       );
       kept = true;
+      _showLanding([_session.pages.last]);
       _scanner.captured(id, live ?? photo.signature);
       _hint = ScanHint.turnPage;
       HapticFeedback.mediumImpact();
@@ -708,18 +720,22 @@ class _ScanScreenState extends State<ScanScreen> {
 
       final dir = await Services.files.sessionDir();
       var blurred = false;
-      for (final corners in photo.pages.isEmpty
-          ? [CvService.fullPage]
-          : [for (final page in photo.pages) page.page]) {
+      for (final corners
+          in photo.pages.isEmpty
+              ? [CvService.fullPage]
+              : [for (final page in photo.pages) page.page]) {
         final id = const Uuid().v4();
-        final draft = PageDraft(id: id, rawPath: p.join(dir.path, 'raw_$id.jpg'))
-          ..corners = List.of(corners)
-          ..croppedPath = p.join(dir.path, '${id}_cropped.jpg');
+        final draft =
+            PageDraft(id: id, rawPath: p.join(dir.path, 'raw_$id.jpg'))
+              ..corners = List.of(corners)
+              ..croppedPath = p.join(dir.path, '${id}_cropped.jpg');
         made.add(draft);
         await File(shot.path).copy(draft.rawPath);
         await CvService.warp(draft.rawPath, corners, draft.croppedPath!);
-        final (:bytes, :width, :height) =
-            await CvService.luma(draft.croppedPath!, 1600);
+        final (:bytes, :width, :height) = await CvService.luma(
+          draft.croppedPath!,
+          1600,
+        );
         if (await sharpnessInBackground(bytes, width, height) < minSharpness) {
           blurred = true;
         }
@@ -730,6 +746,7 @@ class _ScanScreenState extends State<ScanScreen> {
         _session.addCropped(draft);
       }
       kept = true;
+      _showLanding(made);
       _book.captured([for (final d in made) d.id], photo.signatures, live);
       _hint = ScanHint.turnPage;
       HapticFeedback.mediumImpact();
@@ -750,6 +767,114 @@ class _ScanScreenState extends State<ScanScreen> {
       }
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  void _showLanding(List<PageDraft> pages) {
+    if (pages.isEmpty) return;
+    _hidden.addAll([for (final page in pages) page.id]);
+    _flyQueue.addAll(pages);
+    if (_flying == null) _flyNext();
+  }
+
+  void _flyNext() {
+    if (_flyQueue.isEmpty) {
+      _flying = null;
+      return;
+    }
+    setState(() => _flying = _flyQueue.removeAt(0));
+    _fly.forward(from: 0);
+  }
+
+  void _onFlyStatus(AnimationStatus status) {
+    if (status != AnimationStatus.completed || !mounted) return;
+    final landed = _flying;
+    setState(() {
+      if (landed != null) _hidden.remove(landed.id);
+    });
+    _flyNext();
+  }
+
+  /// Uçan sayfa: ortada belirir, bekler, şeritteki yerine küçülerek iner.
+  Widget _buildFlying(BoxConstraints box, TextTheme tt) {
+    final page = _flying;
+    if (page == null) return const SizedBox.shrink();
+    final index = _session.pages.indexOf(page);
+    if (index < 0) return const SizedBox.shrink();
+    final w = box.maxWidth, h = box.maxHeight;
+    final bigH = h * 0.72, bigW = bigH / 1.414;
+    final big = Rect.fromLTWH((w - bigW) / 2, (h - bigH) / 2 - 20, bigW, bigH);
+    final offset = _strip.hasClients ? _strip.offset : 0.0;
+    final slotX = (8 + index * 56 - offset).clamp(8.0, w - 56);
+    final slot = Rect.fromLTWH(slotX, h - 72, 48, 64);
+    return AnimatedBuilder(
+      animation: _fly,
+      builder: (context, _) {
+        final t = _fly.value;
+        final appear = Curves.easeOutBack.transform((t / 0.18).clamp(0, 1));
+        final move = Curves.easeInCubic.transform(
+          ((t - 0.55) / 0.45).clamp(0, 1),
+        );
+        final rect = Rect.lerp(
+          Rect.fromCenter(
+            center: big.center,
+            width: big.width * (0.8 + 0.2 * appear),
+            height: big.height * (0.8 + 0.2 * appear),
+          ),
+          slot,
+          move,
+        )!;
+        return Positioned.fromRect(
+          rect: rect,
+          child: Opacity(
+            opacity: (t / 0.12).clamp(0, 1),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFFFF),
+                borderRadius: BorderRadius.circular(6 + 6 * (1 - move)),
+                boxShadow: const [
+                  BoxShadow(color: Color(0x66000000), blurRadius: 16),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6 + 6 * (1 - move)),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Image.file(
+                      File(page.finalPath),
+                      fit: BoxFit.contain,
+                      cacheWidth: 720,
+                      gaplessPlayback: true,
+                    ),
+                    if (move < 0.3)
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        child: Opacity(
+                          opacity: 1 - move / 0.3,
+                          child: Container(
+                            color: const Color(0x99000000),
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text(
+                              'Sayfa ${index + 1}',
+                              textAlign: TextAlign.center,
+                              style: tt.titleSmall?.copyWith(
+                                color: const Color(0xFFFFFFFF),
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _scrollStripToEnd() {
@@ -832,8 +957,7 @@ class _ScanScreenState extends State<ScanScreen> {
         PageDraft? page;
         try {
           page = _session.pages[await _copyToSession(path)];
-          final quad =
-              detect ? await CvService.detectQuad(page.rawPath) : null;
+          final quad = detect ? await CvService.detectQuad(page.rawPath) : null;
           final corners = quad ?? CvService.fullPage;
           final out = p.join(dir.path, 'cropped_${page.id}.jpg');
           await CvService.warp(page.rawPath, corners, out);
@@ -904,7 +1028,8 @@ class _ScanScreenState extends State<ScanScreen> {
                 _buildViewport(cs, tt),
                 const SizedBox(height: 24),
                 _buildModes(cs, tt),
-                if (_continuousActive && _session.mode == ScanMode.document) ...[
+                if (_continuousActive &&
+                    _session.mode == ScanMode.document) ...[
                   const SizedBox(height: 16),
                   _buildBookSwitch(),
                 ],
@@ -980,6 +1105,15 @@ class _ScanScreenState extends State<ScanScreen> {
             ),
           if (_continuousActive && _session.pages.isNotEmpty)
             Positioned(left: 0, right: 0, bottom: 0, child: _buildStrip(tt)),
+          if (_flying != null)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: LayoutBuilder(
+                  builder: (context, box) =>
+                      Stack(children: [_buildFlying(box, tt)]),
+                ),
+              ),
+            ),
           if (_session.mode == ScanMode.idCard &&
               _session.idStep != IdStep.done)
             Positioned(
@@ -987,8 +1121,10 @@ class _ScanScreenState extends State<ScanScreen> {
               right: 16,
               bottom: 16,
               child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: const Color(0xCC000000),
                   borderRadius: BorderRadius.circular(16),
@@ -1118,30 +1254,34 @@ class _ScanScreenState extends State<ScanScreen> {
           return GestureDetector(
             key: ValueKey(page.id),
             onTap: _openPages,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Stack(
-                alignment: Alignment.bottomCenter,
-                children: [
-                  Image.file(
-                    File(page.finalPath),
-                    width: 48,
-                    height: 64,
-                    fit: BoxFit.cover,
-                    cacheWidth: 144,
-                  ),
-                  Container(
-                    width: 48,
-                    color: const Color(0x99000000),
-                    child: Text(
-                      '${i + 1}',
-                      textAlign: TextAlign.center,
-                      style: tt.labelSmall?.copyWith(
-                        color: const Color(0xFFFFFFFF),
+            child: Opacity(
+              // Uçan sayfa yerine inene kadar boş yer tutar.
+              opacity: _hidden.contains(page.id) ? 0 : 1,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: Stack(
+                  alignment: Alignment.bottomCenter,
+                  children: [
+                    Image.file(
+                      File(page.finalPath),
+                      width: 48,
+                      height: 64,
+                      fit: BoxFit.cover,
+                      cacheWidth: 144,
+                    ),
+                    Container(
+                      width: 48,
+                      color: const Color(0x99000000),
+                      child: Text(
+                        '${i + 1}',
+                        textAlign: TextAlign.center,
+                        style: tt.labelSmall?.copyWith(
+                          color: const Color(0xFFFFFFFF),
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );
@@ -1200,15 +1340,13 @@ class _ScanScreenState extends State<ScanScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    for (final (i, quad) in [
-                      ?_quad,
-                      ..._bookQuads,
-                    ].indexed)
+                    for (final (i, quad) in [?_quad, ..._bookQuads].indexed)
                       TweenAnimationBuilder<List<Offset>>(
                         key: ValueKey(i),
                         tween: _QuadTween(quad),
-                        duration:
-                            Duration(milliseconds: _bookActive ? 250 : 120),
+                        duration: Duration(
+                          milliseconds: _bookActive ? 250 : 120,
+                        ),
                         builder: (context, q, _) =>
                             CustomPaint(painter: _QuadPainter(q, _quadColor)),
                       ),
@@ -1225,9 +1363,9 @@ class _ScanScreenState extends State<ScanScreen> {
   /// Sürekli taramada zaten alınmış sayfa yeşil çerçevelenir.
   Color get _quadColor =>
       _continuousActive &&
-              (_hint == ScanHint.turnPage || _hint == ScanHint.alreadyScanned)
-          ? const Color(0xFF7BE495)
-          : const Color(0xFFA8C8FF);
+          (_hint == ScanHint.turnPage || _hint == ScanHint.alreadyScanned)
+      ? const Color(0xFF7BE495)
+      : const Color(0xFFA8C8FF);
 
   Widget _pill(
     ColorScheme cs,
@@ -1267,8 +1405,8 @@ class _ScanScreenState extends State<ScanScreen> {
     final selected = !_autoActive
         ? CaptureMode.manual
         : _continuousActive
-            ? CaptureMode.continuous
-            : CaptureMode.auto;
+        ? CaptureMode.continuous
+        : CaptureMode.auto;
     return Row(
       spacing: 8,
       children: [
@@ -1409,8 +1547,8 @@ class _ScanScreenState extends State<ScanScreen> {
                           onTap: () => _bookActive
                               ? _captureBook(manual: true)
                               : _continuousActive
-                                  ? _captureContinuous(manual: true)
-                                  : _capture(),
+                              ? _captureContinuous(manual: true)
+                              : _capture(),
                           child: Opacity(
                             opacity: _busy ? 0.5 : 1,
                             child: Container(
@@ -1486,8 +1624,7 @@ class _QuadPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final q = quad;
     if (q == null || q.length != 4) return;
-    final path = Path()
-      ..moveTo(q[0].dx * size.width, q[0].dy * size.height);
+    final path = Path()..moveTo(q[0].dx * size.width, q[0].dy * size.height);
     for (var i = 1; i < 4; i++) {
       path.lineTo(q[i].dx * size.width, q[i].dy * size.height);
     }

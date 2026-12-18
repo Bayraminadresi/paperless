@@ -18,7 +18,7 @@ class Stroke {
   List<Offset> points; // görüntü boyutuna normalize
 
   Stroke({required this.color, required this.width, List<Offset>? points})
-      : points = points ?? [];
+    : points = points ?? [];
 }
 
 /// Sayfaya yerleştirilmiş imza. [cx]/[cy] imza merkezi, görüntü boyutuna
@@ -42,12 +42,12 @@ class SignaturePlacement {
   });
 
   SignaturePlacement copy() => SignaturePlacement(
-        imagePath: imagePath,
-        cx: cx,
-        cy: cy,
-        width: width,
-        turns: turns,
-      );
+    imagePath: imagePath,
+    cx: cx,
+    cy: cy,
+    width: width,
+    turns: turns,
+  );
 }
 
 /// Sayfa saat yönünde 90° dönünce çizim ve imzaların yeni yerleri.
@@ -56,28 +56,27 @@ class PageRotation {
   PageRotation._();
 
   static List<Stroke> strokes(List<Stroke> items, Size oldSize) => [
-        for (final s in items)
-          Stroke(
-            color: s.color,
-            width: s.width * oldSize.width / oldSize.height,
-            points: [for (final p in s.points) Offset(1 - p.dy, p.dx)],
-          ),
-      ];
+    for (final s in items)
+      Stroke(
+        color: s.color,
+        width: s.width * oldSize.width / oldSize.height,
+        points: [for (final p in s.points) Offset(1 - p.dy, p.dx)],
+      ),
+  ];
 
   static List<SignaturePlacement> signatures(
     List<SignaturePlacement> items,
     Size oldSize,
-  ) =>
-      [
-        for (final s in items)
-          SignaturePlacement(
-            imagePath: s.imagePath,
-            cx: 1 - s.cy,
-            cy: s.cx,
-            width: s.width * oldSize.width / oldSize.height,
-            turns: (s.turns + 1) % 4,
-          ),
-      ];
+  ) => [
+    for (final s in items)
+      SignaturePlacement(
+        imagePath: s.imagePath,
+        cx: 1 - s.cy,
+        cy: s.cx,
+        width: s.width * oldSize.width / oldSize.height,
+        turns: (s.turns + 1) % 4,
+      ),
+  ];
 }
 
 class EditState {

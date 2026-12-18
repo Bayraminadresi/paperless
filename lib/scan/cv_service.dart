@@ -6,6 +6,7 @@ import 'dart:ui' show Offset;
 
 import 'package:opencv_dart/opencv_dart.dart' as cv;
 
+import 'paper_check.dart';
 import 'session.dart' show EditFilter;
 
 class CvService {
@@ -103,8 +104,15 @@ class CvService {
 
       // Not: Mat.data bu paket sürümünde çalışmıyor (cv_Mat_total yok), medyan
       // yerine sabit eşik çiftleri sırayla denenir.
-      const configs = <(double, double)>[(50.0, 150.0), (25.0, 75.0), (100.0, 250.0)];
+      const configs = <(double, double)>[
+        (50.0, 150.0),
+        (25.0, 75.0),
+        (100.0, 250.0),
+      ];
       final minArea = 0.12 * w * h;
+      final pixels = Uint8List.fromList(
+        blurred.dataPtr.cast<ffi.Uint8>().asTypedList(w * h),
+      );
 
       for (final (t1, t2) in configs) {
         cv.Mat? edges;
@@ -135,7 +143,9 @@ class CvService {
           var bestTouch = 99;
           for (final (contour, _) in scored.take(5)) {
             final cand = await _quadFromContour(contour, minArea);
-            if (cand == null) continue;
+            if (cand == null || !looksLikePaper(pixels, w, h, _order(cand))) {
+              continue;
+            }
             final tc = _borderTouches(cand, w, h);
             if (tc < bestTouch) {
               best = cand;
@@ -176,7 +186,9 @@ class CvService {
 
     final hull = _hull([for (final p in contour) (p.x, p.y)]);
     if (hull.length < 4) return null;
-    final hv = cv.VecPoint.fromList([for (final p in hull) cv.Point(p.$1, p.$2)]);
+    final hv = cv.VecPoint.fromList([
+      for (final p in hull) cv.Point(p.$1, p.$2),
+    ]);
     final hPeri = await cv.arcLengthAsync(hv, true);
     for (final k in eps) {
       final q = await _tryApprox(hv, k * hPeri, minArea);
@@ -227,8 +239,10 @@ class CvService {
 
   /// Dışbükey zarf (monotone chain).
   static List<(int, int)> _hull(List<(int, int)> pts) {
-    final p = [...pts]..sort(
-        (a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2));
+    final p = [...pts]
+      ..sort(
+        (a, b) => a.$1 != b.$1 ? a.$1.compareTo(b.$1) : a.$2.compareTo(b.$2),
+      );
     if (p.length < 3) return p;
     int cross((int, int) o, (int, int) a, (int, int) b) =>
         (a.$1 - o.$1) * (b.$2 - o.$2) - (a.$2 - o.$2) * (b.$1 - o.$1);
@@ -335,14 +349,10 @@ class CvService {
       gray = await cv.cvtColorAsync(src, cv.COLOR_BGR2GRAY);
       final s = longest / math.max(src.cols, src.rows);
       if (s < 1) {
-        small = await cv.resizeAsync(
-          gray,
-          (
-            math.max(1, (src.cols * s).round()),
-            math.max(1, (src.rows * s).round()),
-          ),
-          interpolation: cv.INTER_AREA,
-        );
+        small = await cv.resizeAsync(gray, (
+          math.max(1, (src.cols * s).round()),
+          math.max(1, (src.rows * s).round()),
+        ), interpolation: cv.INTER_AREA);
       }
       final out = small ?? gray;
       return (
@@ -473,11 +483,10 @@ class CvService {
       var small = src;
       if (longest > 600) {
         final s = 600 / longest;
-        small = await cv.resizeAsync(
-          src,
-          (math.max(1, (src.cols * s).round()), math.max(1, (src.rows * s).round())),
-          interpolation: cv.INTER_AREA,
-        );
+        small = await cv.resizeAsync(src, (
+          math.max(1, (src.cols * s).round()),
+          math.max(1, (src.rows * s).round()),
+        ), interpolation: cv.INTER_AREA);
         mats.add(small);
       }
 
@@ -491,18 +500,21 @@ class CvService {
         mats.add(inv1);
         final dInv = await cv.dilateAsync(inv1, kernel);
         mats.add(dInv);
-        final closed = await cv.convertScaleAbsAsync(dInv, alpha: -1, beta: 255);
+        final closed = await cv.convertScaleAbsAsync(
+          dInv,
+          alpha: -1,
+          beta: 255,
+        );
         mats.add(closed);
         bgList.add(closed);
       }
       bgChannels = cv.VecMat.fromList(bgList);
       final bgSmall = await cv.mergeAsync(bgChannels);
       mats.add(bgSmall);
-      final bg = await cv.resizeAsync(
-        bgSmall,
-        (src.cols, src.rows),
-        interpolation: cv.INTER_LINEAR,
-      );
+      final bg = await cv.resizeAsync(bgSmall, (
+        src.cols,
+        src.rows,
+      ), interpolation: cv.INTER_LINEAR);
       mats.add(bg);
       if (bg.rows != src.rows || bg.cols != src.cols || bg.channels != 3) {
         throw Exception('Arka plan boyutu uyuşmuyor');
@@ -516,7 +528,9 @@ class CvService {
         final tbl = Uint8List(65536);
         for (var s = 0; s < 256; s++) {
           for (var b = 0; b < 256; b++) {
-            tbl[(s << 8) | b] = b == 0 ? 255 : math.min(255, (s * 255 + (b >> 1)) ~/ b);
+            tbl[(s << 8) | b] = b == 0
+                ? 255
+                : math.min(255, (s * 255 + (b >> 1)) ~/ b);
           }
         }
         final sv = ffi.Pointer<ffi.Uint8>.fromAddress(srcAddr).asTypedList(n);
@@ -538,13 +552,17 @@ class CvService {
   static List<Offset> _order(List<Offset> p) {
     final cx = p.fold<double>(0, (s, o) => s + o.dx) / p.length;
     final cy = p.fold<double>(0, (s, o) => s + o.dy) / p.length;
-    final s = [...p]..sort((a, b) => math
-        .atan2(a.dy - cy, a.dx - cx)
-        .compareTo(math.atan2(b.dy - cy, b.dx - cx)));
+    final s = [...p]
+      ..sort(
+        (a, b) => math
+            .atan2(a.dy - cy, a.dx - cx)
+            .compareTo(math.atan2(b.dy - cy, b.dx - cx)),
+      );
     // y aşağı olduğundan artan açı ekranda saat yönüdür: sol-üst, sağ-üst, sağ-alt, sol-alt.
     var start = 0;
     for (var i = 1; i < s.length; i++) {
       if (s[i].dx + s[i].dy < s[start].dx + s[start].dy) start = i;
     }
     return [for (var i = 0; i < s.length; i++) s[(start + i) % s.length]];
-  }}
+  }
+}

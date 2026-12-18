@@ -142,8 +142,9 @@ class PageSignature {
         if (best < 0.3) continue;
         final center = Offset(left + _block / 2, top + _block / 2);
         from.add(center / _size.toDouble());
-        to.add((center + Offset(bx.toDouble(), by.toDouble())) /
-            _size.toDouble());
+        to.add(
+          (center + Offset(bx.toDouble(), by.toDouble())) / _size.toDouble(),
+        );
       }
     }
     if (from.length < 5) return null;
@@ -156,10 +157,7 @@ class PageSignature {
     for (var i = 0; i < n; i++) {
       for (var j = i + 1; j < n; j++) {
         for (var k = j + 1; k < n; k++) {
-          final m = _affine(
-            [from[i], from[j], from[k]],
-            [to[i], to[j], to[k]],
-          );
+          final m = _affine([from[i], from[j], from[k]], [to[i], to[j], to[k]]);
           if (m == null || !_plausible(m)) continue;
           var fits = 0;
           for (var t = 0; t < n; t++) {
@@ -177,7 +175,8 @@ class PageSignature {
       for (var t = 0; t < n; t++)
         if ((_apply(model, from[t]) - to[t]).distance < 0.016) t,
     ];
-    final fine = _affine(
+    final fine =
+        _affine(
           [for (final t in good) from[t]],
           [for (final t in good) to[t]],
         ) ??
@@ -200,9 +199,9 @@ class PageSignature {
       m[3].abs() < 0.2;
 
   static Offset _apply(List<double> m, Offset p) => Offset(
-        m[0] * p.dx + m[1] * p.dy + m[2],
-        m[3] * p.dx + m[4] * p.dy + m[5],
-      );
+    m[0] * p.dx + m[1] * p.dy + m[2],
+    m[3] * p.dx + m[4] * p.dy + m[5],
+  );
 
   /// En küçük kareler afin dönüşümü.
   static List<double>? _affine(List<Offset> from, List<Offset> to) {
@@ -260,7 +259,8 @@ class PageSignature {
       final r0 = math.max(0, r - radius), r1 = math.min(n, r + radius + 1);
       for (var c = 0; c < n; c++) {
         final c0 = math.max(0, c - radius), c1 = math.min(n, c + radius + 1);
-        final s = sum[r1 * (n + 1) + c1] -
+        final s =
+            sum[r1 * (n + 1) + c1] -
             sum[r0 * (n + 1) + c1] -
             sum[r1 * (n + 1) + c0] +
             sum[r0 * (n + 1) + c0];
@@ -275,7 +275,11 @@ class PageSignature {
     final scores = <double>[];
     for (var r = 0; r < _blockCount; r++) {
       for (var c = 0; c < _blockCount; c++) {
-        final s = _blockScore(other, _margin + r * _block, _margin + c * _block);
+        final s = _blockScore(
+          other,
+          _margin + r * _block,
+          _margin + c * _block,
+        );
         if (s != null) scores.add(s);
       }
     }
@@ -327,9 +331,7 @@ class PageSignature {
       }
     }
     const count = _block * _block;
-    return math.sqrt(
-      math.max(0, sq / count - (sum / count) * (sum / count)),
-    );
+    return math.sqrt(math.max(0, sq / count - (sum / count) * (sum / count)));
   }
 
   double _correlation(
