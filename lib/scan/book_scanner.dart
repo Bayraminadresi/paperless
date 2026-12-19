@@ -27,15 +27,7 @@ class BookView {
   final List<PageSignature> signatures;
 
   static BookView of(GrayImage image) {
-    final small = uprightGray(
-      image.bytes,
-      image.width,
-      image.height,
-      image.width,
-      0,
-      bookDetectSize,
-    );
-    return BookView(image, detectBook(small.bytes, small.width, small.height));
+    return BookView(image, detectBook(image.bytes, image.width, image.height));
   }
 
   double _score(int i, PageSignature known) => known

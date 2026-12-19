@@ -2,6 +2,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' show Offset;
 
+import 'paper_check.dart';
+
 /// Açık kitapta bir sayfa; köşeler normalize, sıra: sol-üst, sağ-üst,
 /// sağ-alt, sol-alt.
 class BookPage {
@@ -16,9 +18,126 @@ class BookPage {
 
 /// Açık kitabın sayfalarını soldan sağa bulur. Kâğıt kenarına değil yazıya
 /// bakar: arka plan kalabalıkken ve iki sayfa bitişikken de çalışır.
-/// [gray] dik duran görüntü, uzun kenarı ~[bookDetectSize] piksel.
-List<BookPage> detectBook(Uint8List gray, int width, int height) =>
-    _BookDetector(gray, width, height).run();
+/// [gray] dik duran görüntü, her boyutta olabilir.
+///
+/// Önce beyaz kâğıt bölgesi aranır: kitabın sınırı onun kenarı, sayfaların
+/// ayrımı ortadaki kıvrım çizgisidir. Olmazsa sayfalar yazıdan bulunur.
+List<BookPage> detectBook(Uint8List gray, int width, int height) {
+  // Beyaz bölge alan ortalamasıyla küçültülmüş görüntüde daha düzgün çıkar;
+  // yazı yolu ise 2×2 ortalamayla ayarlandı.
+  final smooth = _resample(gray, width, height, 0, 0, width, height);
+  final white = _BookDetector(
+    smooth.bytes,
+    smooth.width,
+    smooth.height,
+  ).whitePages();
+  if (white != null && white.length == 2) return white;
+  // Küçük ve bulanık yazı yumuşak görüntüde daha iyi seçilir; orada bulunan
+  // kitap yalnız dış sınırı beyaz kâğıda benziyorsa alınır.
+  final soft = _BookDetector(smooth.bytes, smooth.width, smooth.height);
+  final found = soft.run();
+  if (found.length == 2 && soft.outlineIsPaper(found)) return found;
+  final small = _shrink(gray, width, height);
+  final text = _BookDetector(small.bytes, small.width, small.height).run();
+  // Açık renkli masada beyaz bölge kâğıttan ayrılmayabilir.
+  return white != null && white.length >= text.length ? white : text;
+}
+
+/// [x0, y0]–[x1, y1] bölgesini uzun kenarı [bookDetectSize] olacak biçimde
+/// örnekler (küçültürken alan ortalaması, büyütürken çift doğrusal).
+({Uint8List bytes, int width, int height}) _resample(
+  Uint8List src,
+  int width,
+  int height,
+  int x0,
+  int y0,
+  int x1,
+  int y1,
+) {
+  final bw = x1 - x0, bh = y1 - y0;
+  final k = math.max(bw, bh) / bookDetectSize;
+  final w = math.max(1, (bw / k).round()), h = math.max(1, (bh / k).round());
+  final out = Uint8List(w * h);
+  final step = math.max(1, k.floor());
+  for (var y = 0; y < h; y++) {
+    final fy = y0 + (y + 0.5) * k - 0.5;
+    for (var x = 0; x < w; x++) {
+      final fx = x0 + (x + 0.5) * k - 0.5;
+      if (k > 1.5) {
+        // Küçültme: k×k kutunun ortalaması (seyrek örnek).
+        var sum = 0, n = 0;
+        final ax = math.max(0, (fx - k / 2).round());
+        final ay = math.max(0, (fy - k / 2).round());
+        final bx = math.min(width, (fx + k / 2).round());
+        final by = math.min(height, (fy + k / 2).round());
+        for (var yy = ay; yy < by; yy += step ~/ 2 + 1) {
+          for (var xx = ax; xx < bx; xx += step ~/ 2 + 1) {
+            sum += src[yy * width + xx];
+            n++;
+          }
+        }
+        out[y * w + x] = n == 0 ? 0 : sum ~/ n;
+        continue;
+      }
+      final cx = fx.clamp(0.0, width - 1.0), cy = fy.clamp(0.0, height - 1.0);
+      final ix = cx.floor(), iy = cy.floor();
+      final jx = math.min(width - 1, ix + 1), jy = math.min(height - 1, iy + 1);
+      final tx = cx - ix, ty = cy - iy;
+      final top = src[iy * width + ix] * (1 - tx) + src[iy * width + jx] * tx;
+      final bottom =
+          src[jy * width + ix] * (1 - tx) + src[jy * width + jx] * tx;
+      out[y * w + x] = (top * (1 - ty) + bottom * ty).round();
+    }
+  }
+  return (bytes: out, width: w, height: h);
+}
+
+/// Uzun kenarı [bookDetectSize] olacak biçimde küçültür (2×2 ortalama).
+({Uint8List bytes, int width, int height}) _shrink(
+  Uint8List src,
+  int width,
+  int height,
+) {
+  final k = math.max(1.0, math.max(width, height) / bookDetectSize);
+  final w = (width / k).floor(), h = (height / k).floor();
+  final out = Uint8List(w * h);
+  final half = k > 1.2 ? (k / 2).round() : 0;
+  for (var y = 0; y < h; y++) {
+    final sy = (y * k).toInt(), y2 = math.min(height - 1, sy + half);
+    for (var x = 0; x < w; x++) {
+      final sx = (x * k).toInt(), x2 = math.min(width - 1, sx + half);
+      out[y * w + x] =
+          (src[sy * width + sx] +
+              src[sy * width + x2] +
+              src[y2 * width + sx] +
+              src[y2 * width + x2]) >>
+          2;
+    }
+  }
+  return (bytes: out, width: w, height: h);
+}
+
+int _otsu(List<int> hist, int total) {
+  var sum = 0.0;
+  for (var i = 0; i < 256; i++) {
+    sum += i * hist[i];
+  }
+  var sumB = 0.0, wB = 0, best = 0.0, t = 128;
+  for (var i = 0; i < 256; i++) {
+    wB += hist[i];
+    if (wB == 0) continue;
+    final wF = total - wB;
+    if (wF == 0) break;
+    sumB += i * hist[i];
+    final mB = sumB / wB, mF = (sum - sumB) / wF;
+    final between = wB * wF * (mB - mF) * (mB - mF);
+    if (between > best) {
+      best = between;
+      t = i;
+    }
+  }
+  return t;
+}
 
 const int bookDetectSize = 640;
 
@@ -40,11 +159,327 @@ class _BookDetector {
   late final Uint8List ink; // açık zeminde koyu ince çizgi: yazı
   late final Uint8List bright; // yerel kâğıt parlaklığı
 
+  /// Sayfaları yazıdan bulur.
   List<BookPage> run() {
+    _findInk();
     final pages = _pages();
     // Doku (halı, kumaş, gürültü) yazı gibi görünebilir; satır satır
     // dizilmediği için burada elenir.
     return pages.every((p) => _hasLines(p.text)) ? pages : const [];
+  }
+
+  /// Sayfaların dış sınırı beyaz kâğıda benziyor mu?
+  bool outlineIsPaper(List<BookPage> pages) {
+    final a = pages.first.page, b = pages.last.page;
+    return looksLikePaper(bright, w, h, [
+      for (final o in [a[0], b[1], b[2], a[3]]) Offset(o.dx * w, o.dy * h),
+    ]);
+  }
+
+  /// Sayfaları beyaz kâğıt bölgesinden bulur; olmazsa null.
+  List<BookPage>? whitePages() {
+    _findInk();
+    return _whitePages();
+  }
+
+  /// Görüntünün beyaz (kâğıt) bölgesinden açık kitap. Kâğıt masadan açık
+  /// olduğu sürece en kararlı yoldur: kenarlar yazıya değil kâğıda bağlıdır.
+  List<BookPage>? _whitePages() {
+    // Parlaklık haritası yazıyı kâğıt rengiyle doldurur; Otsu açığı ayırır.
+    const c = _cell;
+    final hist = List<int>.filled(256, 0);
+    final cellMean = Uint8List(cw * ch);
+    for (var cy = 0; cy < ch; cy++) {
+      for (var cx = 0; cx < cw; cx++) {
+        var sum = 0;
+        for (var y = cy * c; y < cy * c + c; y++) {
+          for (var x = cx * c; x < cx * c + c; x++) {
+            sum += bright[y * w + x];
+          }
+        }
+        final m = sum ~/ (c * c);
+        cellMean[cy * cw + cx] = m;
+        hist[m]++;
+      }
+    }
+    final t = _otsu(hist, cw * ch);
+    final white = Uint8List(cw * ch);
+    for (var i = 0; i < white.length; i++) {
+      if (cellMean[i] > t) white[i] = 1;
+    }
+    // İnce açık şeyleri (kablo, tuş) at: 5×5 komşuluğun çoğu beyaz olmalı.
+    final solid = Uint8List(cw * ch);
+    for (var y = 2; y < ch - 2; y++) {
+      for (var x = 2; x < cw - 2; x++) {
+        var n = 0;
+        for (var dy = -2; dy <= 2; dy++) {
+          for (var dx = -2; dx <= 2; dx++) {
+            n += white[(y + dy) * cw + x + dx];
+          }
+        }
+        if (n >= 20) solid[y * cw + x] = 1;
+      }
+    }
+    final label = Int32List(cw * ch);
+    final parts = <({int id, int area, int x0, int x1, int y0, int y1})>[];
+    var id = 0;
+    final stack = <int>[];
+    for (var s0 = 0; s0 < solid.length; s0++) {
+      if (solid[s0] == 0 || label[s0] != 0) continue;
+      id++;
+      var area = 0, ax = cw, bx = 0, ay = ch, by = 0;
+      label[s0] = id;
+      stack.add(s0);
+      while (stack.isNotEmpty) {
+        final i = stack.removeLast();
+        area++;
+        final x = i % cw, y = i ~/ cw;
+        ax = math.min(ax, x);
+        bx = math.max(bx, x);
+        ay = math.min(ay, y);
+        by = math.max(by, y);
+        for (final j in [
+          if (x > 0) i - 1,
+          if (x < cw - 1) i + 1,
+          if (y > 0) i - cw,
+          if (y < ch - 1) i + cw,
+        ]) {
+          if (solid[j] == 1 && label[j] == 0) {
+            label[j] = id;
+            stack.add(j);
+          }
+        }
+      }
+      parts.add((id: id, area: area, x0: ax, x1: bx, y0: ay, y1: by));
+    }
+    if (parts.isEmpty) return null;
+    parts.sort((a, b) => b.area.compareTo(a.area));
+    final main = parts.first;
+    // Koyu kıvrım gölgesi beyazı ikiye bölebilir: yanındaki, aynı boydaki
+    // ikinci sayfa da kitaba katılır.
+    final ids = {main.id};
+    var bestArea = main.area;
+    for (final p in parts.skip(1).take(3)) {
+      final overlap = math.min(main.y1, p.y1) - math.max(main.y0, p.y0);
+      final gap = math.max(p.x0 - main.x1, main.x0 - p.x1);
+      final mh = main.y1 - main.y0, ph = p.y1 - p.y0;
+      if (p.area > main.area * 0.3 &&
+          overlap > math.max(mh, ph) * 0.75 &&
+          (mh - ph).abs() < math.max(mh, ph) * 0.25 &&
+          gap < (main.x1 - main.x0) * 0.15) {
+        ids.add(p.id);
+        bestArea += p.area;
+      }
+    }
+    const bestId = -1;
+    for (var i = 0; i < label.length; i++) {
+      if (ids.contains(label[i])) label[i] = bestId;
+    }
+    if (bestArea < cw * ch * 0.06 || bestArea > cw * ch * 0.85) return null;
+
+    // Bölgenin dört yandaki uç noktaları; kenara değen taraf güvenilmez.
+    final left = <(double, double)>[], right = <(double, double)>[];
+    final top = <(double, double)>[], bottom = <(double, double)>[];
+    var touches = 0;
+    var x0 = cw, x1 = 0, y0 = ch, y1 = 0;
+    for (var y = 0; y < ch; y++) {
+      int? a, b;
+      for (var x = 0; x < cw; x++) {
+        if (label[y * cw + x] != bestId) continue;
+        a ??= x;
+        b = x;
+      }
+      if (a == null) continue;
+      left.add(((y + 0.5) * c, a * c.toDouble()));
+      right.add(((y + 0.5) * c, (b! + 1) * c.toDouble()));
+      x0 = math.min(x0, a);
+      x1 = math.max(x1, b);
+      y0 = math.min(y0, y);
+      y1 = math.max(y1, y);
+    }
+    for (var x = 0; x < cw; x++) {
+      int? a, b;
+      for (var y = 0; y < ch; y++) {
+        if (label[y * cw + x] != bestId) continue;
+        a ??= y;
+        b = y;
+      }
+      if (a == null) continue;
+      top.add(((x + 0.5) * c, a * c.toDouble()));
+      bottom.add(((x + 0.5) * c, (b! + 1) * c.toDouble()));
+    }
+    if (x0 <= 2) touches++;
+    if (y0 <= 2) touches++;
+    if (x1 >= cw - 3) touches++;
+    if (y1 >= ch - 3) touches++;
+    // Masanın kendisi açık renkliyse beyaz bölge kadrajı doldurur.
+    if (touches >= 2 || left.length < 10 || top.length < 10) return null;
+
+    final px0 = x0 * c.toDouble(), px1 = (x1 + 1) * c.toDouble();
+    final py0 = y0 * c.toDouble(), py1 = (y1 + 1) * c.toDouble();
+    final tilt = _lineTilt(px0, px1, py0, py1);
+    final upright = -tilt;
+    final sides = _Sides(
+      left: _support(left, -1, upright),
+      right: _support(right, 1, upright),
+      top: _support(top, -1, tilt),
+      bottom: _support(bottom, 1, tilt),
+    );
+    final q = sides.corners;
+    final bw = ((q[1] - q[0]).distance + (q[2] - q[3]).distance) / 2;
+    final bh = ((q[3] - q[0]).distance + (q[2] - q[1]).distance) / 2;
+    if (bw < 40 || bh < 40) return null;
+    // Bölge gerçekten dörtgen mi: içinin çoğu beyaz olmalı.
+    var inside = 0, filled = 0;
+    for (var i = 1; i < 20; i++) {
+      for (var j = 1; j < 20; j++) {
+        final p = Offset.lerp(
+          Offset.lerp(q[0], q[1], i / 20)!,
+          Offset.lerp(q[3], q[2], i / 20)!,
+          j / 20,
+        )!;
+        final x = (p.dx / c).floor(), y = (p.dy / c).floor();
+        if (x < 0 || y < 0 || x >= cw || y >= ch) continue;
+        inside++;
+        if (white[y * cw + x] == 1) filled++;
+      }
+    }
+    if (inside < 100 || filled < inside * 0.85) return null;
+    // Belge beyazdır: kenarı boydan boya belirgin, içi çevresinden açık.
+    if (!looksLikePaper(bright, w, h, q)) return null;
+
+    List<Offset> norm(List<Offset> q) => [
+      for (final o in q)
+        Offset((o.dx / w).clamp(0.0, 1.0), (o.dy / h).clamp(0.0, 1.0)),
+    ];
+    List<Offset> inset(List<Offset> q, double k) {
+      final m = (q[0] + q[1] + q[2] + q[3]) / 4;
+      return [for (final o in q) m + (o - m) * (1 - k)];
+    }
+
+    BookPage page(_Sides s) {
+      final p = s.corners;
+      return BookPage(norm(inset(p, 0.08)), norm(p));
+    }
+
+    // Tek sayfa (dik duran) ikiye bölünmez.
+    final fold = bw < bh * 0.85 ? null : _findFold(sides, bw, bh);
+    final pages = fold == null
+        ? [page(sides)]
+        : [
+            page(
+              _Sides(
+                left: sides.left,
+                right: fold,
+                top: sides.top,
+                bottom: sides.bottom,
+              ),
+            ),
+            page(
+              _Sides(
+                left: fold,
+                right: sides.right,
+                top: sides.top,
+                bottom: sides.bottom,
+              ),
+            ),
+          ];
+    // Kitapta yazı olur: beyaz duvar, masa ya da boş şekil böyle elenir.
+    final text = _textCells();
+    if (!pages.any(
+      (p) => _hasLines(p.text) && _textShare(text, p.page) > 0.08,
+    )) {
+      return null;
+    }
+    return pages;
+  }
+
+  /// Sayfanın ne kadarı yazı hücresi.
+  double _textShare(Uint8List text, List<Offset> page) {
+    final q = [for (final o in page) Offset(o.dx * w, o.dy * h)];
+    var n = 0, hits = 0;
+    for (var i = 1; i < 16; i++) {
+      for (var j = 1; j < 16; j++) {
+        final p = Offset.lerp(
+          Offset.lerp(q[0], q[1], i / 16)!,
+          Offset.lerp(q[3], q[2], i / 16)!,
+          j / 16,
+        )!;
+        final x = (p.dx / _cell).floor(), y = (p.dy / _cell).floor();
+        if (x < 0 || y < 0 || x >= cw || y >= ch) continue;
+        n++;
+        hits += text[y * cw + x];
+      }
+    }
+    return n == 0 ? 0 : hits / n;
+  }
+
+  /// Ortadaki kıvrım: iki sayfanın birleştiği, gölgeli ve yazısız dik çizgi.
+  _Line? _findFold(_Sides book, double bw, double bh) {
+    final q = book.corners;
+    final yTop = (q[0].dy + q[1].dy) / 2, yBottom = (q[2].dy + q[3].dy) / 2;
+    final rows = <double>[
+      for (var i = 0; i < 40; i++)
+        yTop + (yBottom - yTop) * (0.08 + 0.84 * i / 39),
+    ];
+    final band = math.max(2.0, bw * 0.012);
+    final near = bw * 0.05;
+    double meanAlong(_Line line, double shift, Uint8List m) {
+      var sum = 0.0;
+      for (final y in rows) {
+        sum += _at(m, line(y) + shift, y);
+      }
+      return sum / rows.length;
+    }
+
+    double inkAlong(_Line line) {
+      var n = 0, hits = 0;
+      for (final y in rows) {
+        for (var k = -band; k <= band; k += 1) {
+          final x = (line(y) + k).round(), yy = y.round();
+          if (x < 0 || x >= w || yy < 0 || yy >= h) continue;
+          n++;
+          hits += ink[yy * w + x];
+        }
+      }
+      return n == 0 ? 1 : hits / n;
+    }
+
+    // Sayfanın genel yazı yoğunluğu, kıvrımdaki boşlukla kıyaslamak için.
+    var allInk = 0.0;
+    for (var i = 1; i < 10; i++) {
+      final x = Offset.lerp(q[0], q[1], i / 10)!;
+      final xb = Offset.lerp(q[3], q[2], i / 10)!;
+      allInk += inkAlong(
+        _Line(
+          x.dx - (xb.dx - x.dx) / (xb.dy - x.dy) * x.dy,
+          (xb.dx - x.dx) / (xb.dy - x.dy),
+        ),
+      );
+    }
+    allInk = math.max(0.01, allInk / 9);
+
+    var best = double.infinity;
+    _Line? fold;
+    final slope0 = (book.left.slope + book.right.slope) / 2;
+    for (var s = -4; s <= 4; s++) {
+      final slope = slope0 + s * 0.015;
+      for (var f = 0.3; f <= 0.7; f += 0.004) {
+        final top = Offset.lerp(q[0], q[1], f)!;
+        final line = _Line(top.dx - slope * top.dy, slope);
+        final here = meanAlong(line, 0, g);
+        final around =
+            (meanAlong(line, -near, g) + meanAlong(line, near, g)) / 2;
+        final dark = here / math.max(1, around); // kıvrım gölgesi: < 1
+        final gap = inkAlong(line) / allInk; // yazısız şerit: < 1
+        final cost = dark + 0.35 * gap + (f - 0.5).abs() * 0.6;
+        if (cost < best) {
+          best = cost;
+          fold = line;
+        }
+      }
+    }
+    return best < 1.12 ? fold : null;
   }
 
   /// Yazı satırlar hâlinde: satır boyunca mürekkep, aralarda boşluk.
@@ -79,7 +514,6 @@ class _BookDetector {
   }
 
   List<BookPage> _pages() {
-    _findInk();
     final text = _textCells();
     final block = _mainBlock(text);
     if (block == null) return const [];

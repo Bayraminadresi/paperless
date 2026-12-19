@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paperless/scan/book_detector.dart';
 import 'package:paperless/scan/book_scanner.dart';
 import 'package:paperless/scan/continuous_scanner.dart' show ScanHint;
 
@@ -16,11 +17,7 @@ GrayImage _book(int seed, {int dx = 0, int dy = 0, int pages = 2}) {
   final g = Uint8List(_w * _h)..fillRange(0, _w * _h, 105);
   void fill(int x, int y, int w, int h, int v) {
     for (var r = math.max(0, y); r < math.min(_h, y + h); r++) {
-      g.fillRange(
-        r * _w + (x).clamp(0, _w),
-        r * _w + (x + w).clamp(0, _w),
-        v,
-      );
+      g.fillRange(r * _w + (x).clamp(0, _w), r * _w + (x + w).clamp(0, _w), v);
     }
   }
 
@@ -152,14 +149,19 @@ void main() {
   test('kare ve fotoğraf arka planda çözümlenir', () async {
     final image = _book(1);
     final frame = await bookFrameInBackground(
-      image.bytes, _w, _h, _w, 0, const [], const [], const [], //
+      image.bytes,
+      _w,
+      _h,
+      _w,
+      0,
+      const [],
+      const [],
+      const [], //
     );
     expect(frame.pages, hasLength(2));
-    final photo = await bookPhotoInBackground(
-      image,
+    final photo = await bookPhotoInBackground(image, frame.signatures, [
       frame.signatures,
-      [frame.signatures],
-    );
+    ]);
     expect(photo.matchesLive, isTrue);
     expect(photo.repeatOf, 0);
   });
@@ -174,5 +176,17 @@ void main() {
   test('kötü çekim iki kez yeniden denenir', () {
     final scanner = BookScanner();
     expect([for (var i = 0; i < 3; i++) scanner.reject()], [true, true, false]);
+  });
+
+  test('koyu masada yazısız beyaz kâğıt kitap sayılmaz', () {
+    final r = math.Random(1);
+    final g = Uint8List(960 * 1280);
+    for (var y = 0; y < 1280; y++) {
+      for (var x = 0; x < 960; x++) {
+        final paper = x > 150 && x < 810 && y > 400 && y < 880;
+        g[y * 960 + x] = (paper ? 220 : 70) + r.nextInt(9);
+      }
+    }
+    expect(detectBook(g, 960, 1280), isEmpty);
   });
 }

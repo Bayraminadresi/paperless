@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +12,6 @@ import 'package:paperless/scan/book_scanner.dart';
 import 'package:paperless/scan/continuous_scanner.dart';
 import 'package:paperless/scan/corner_smoother.dart';
 import 'package:paperless/scan/cv_service.dart';
-import 'package:paperless/scan/page_signature.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/scan/sharpness.dart';
 import 'package:paperless/services.dart';
@@ -36,24 +34,6 @@ enum CaptureMode {
 }
 
 /// Sürekli taramada çekilip kırpılmış, henüz oturuma eklenmemiş sayfa.
-class _Shot {
-  _Shot({
-    required this.path,
-    required this.corners,
-    required this.luma,
-    required this.signature,
-    required this.matchesLive,
-  });
-
-  final String path;
-  final List<Offset> corners;
-  final ({Uint8List bytes, int width, int height}) luma;
-  final PageSignature signature;
-
-  /// Fotoğraf, çekime karar verilen karedeki sayfayı mı gösteriyor?
-  final bool matchesLive;
-}
-
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
 
@@ -87,12 +67,10 @@ class _ScanScreenState extends State<ScanScreen>
   int _cooldownUntilMs = 0;
 
   // Sürekli tarama
-  final ContinuousScanner _scanner = ContinuousScanner();
   final ScrollController _strip = ScrollController();
   ScanHint _hint = ScanHint.searching;
 
   // Açık kitap: iki sayfa ayrı ayrı bulunur, önce sol sonra sağ eklenir.
-  bool _bookOn = true; // continuous_book ayarı
   final BookScanner _book = BookScanner();
   final List<CornerSmoother> _bookSmoothers = [
     CornerSmoother(alpha: 0.45, maxMisses: 1),
@@ -100,6 +78,7 @@ class _ScanScreenState extends State<ScanScreen>
   ];
   List<List<Offset>> _bookQuads = const [];
   int _bookMisses = 0;
+  int _bookNext = -1; // beklenen yeni sayfa sayısı
 
   // Çekilen sayfa önce ortada büyük görünür, sonra alttaki şeride iner.
   // Kitapta önce sol, sonra sağ sayfa sırayla gösterilir.
@@ -113,26 +92,20 @@ class _ScanScreenState extends State<ScanScreen>
   /// Şeritte henüz gösterilmeyen (havada ya da sırada bekleyen) sayfalar.
   final Set<String> _hidden = {};
 
-  /// Canlı karenin kısa kenar / uzun kenar oranı.
-  double _streamRatio = 3 / 4;
-
   bool get _autoActive => _mode != CaptureMode.manual && _autoDetectOn;
 
-  /// Kimlik kartında yüzler tek tek onaylanır; orada sürekli tarama yok.
+  /// Sürekli tarama açık kitap içindir: yalnız Belge modunda. Tek kâğıt için
+  /// Otomatik mod var.
   bool get _continuousActive =>
       _mode == CaptureMode.continuous &&
       _autoDetectOn &&
-      _session.mode != ScanMode.idCard;
+      _session.mode == ScanMode.document;
 
-  bool get _bookActive =>
-      _continuousActive && _bookOn && _session.mode == ScanMode.document;
+  bool get _bookActive => _continuousActive;
 
-  bool get _paused => _scanner.paused;
+  bool get _paused => _book.paused;
 
-  set _paused(bool value) {
-    _scanner.paused = value;
-    _book.paused = value;
-  }
+  set _paused(bool value) => _book.paused = value;
 
   @override
   void initState() {
@@ -143,10 +116,8 @@ class _ScanScreenState extends State<ScanScreen>
 
   Future<void> _loadMode() async {
     final v = await Services.settings.get('capture_mode', 'auto');
-    final book = await Services.settings.get('continuous_book', 'true');
     if (!mounted) return;
     setState(() {
-      _bookOn = book != 'false';
       _mode = CaptureMode.values.asNameMap()[v] ?? CaptureMode.auto;
     });
     _syncScreenOn();
@@ -162,21 +133,12 @@ class _ScanScreenState extends State<ScanScreen>
     await Services.settings.set('capture_mode', value.name);
   }
 
-  Future<void> _setBook(bool value) async {
-    setState(() {
-      _bookOn = value;
-      _resetLive();
-    });
-    await Services.settings.set('continuous_book', '$value');
-  }
-
   void _resetLive() {
     _hint = ScanHint.searching;
     _quad = null;
     _smoother.reset();
     _clearBookQuads();
     _stableRef = null;
-    _scanner.resetStillness();
     _book.resetStillness();
   }
 
@@ -271,8 +233,6 @@ class _ScanScreenState extends State<ScanScreen>
     _streaming = true;
     _stableRef = null;
     final ids = [for (final page in _session.pages) page.id];
-    _scanner.keepOnly(ids);
-    _scanner.resetStillness();
     _book.keepOnly(ids);
     _book.resetStillness();
     _cooldownUntilMs = DateTime.now().millisecondsSinceEpoch + 2000;
@@ -304,8 +264,7 @@ class _ScanScreenState extends State<ScanScreen>
   }
 
   Future<void> _onFrame(CameraImage image) async {
-    final continuous = _continuousActive;
-    if (_detecting || (continuous && _busy)) return;
+    if (_detecting || (_continuousActive && _busy)) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - _lastFrameMs < 100) return; // ~10 kare/sn
     _lastFrameMs = now;
@@ -325,44 +284,14 @@ class _ScanScreenState extends State<ScanScreen>
       final shown = _smoother.update(screenQuad);
       // Çekim yalnız gerçek algılamaya bakar (tutulan çerçeveye değil).
       final real = screenQuad == null ? null : shown;
-      if (continuous) {
-        if (_busy || !_continuousActive) return;
-        _streamRatio =
-            math.min(image.width, image.height) /
-            math.max(image.width, image.height);
-        final hint = _scanner.onFrame(
-          now,
-          real,
-          quad == null
-              ? null
-              : PageSignature.fromLuma(
-                  plane.bytes,
-                  image.width,
-                  image.height,
-                  plane.bytesPerRow,
-                  quad,
-                ),
-        );
-        shoot = hint == ScanHint.capture && now >= _cooldownUntilMs;
-        setState(() {
-          _quad = shown;
-          _hint = hint;
-        });
-      } else {
-        setState(() => _quad = shown);
-        shoot = _checkStable(real, now);
-      }
+      setState(() => _quad = shown);
+      shoot = _checkStable(real, now);
     } catch (_) {
       // tek kare hatası önemsiz
     } finally {
       _detecting = false;
     }
-    if (!shoot || !mounted) return;
-    if (continuous) {
-      _captureContinuous();
-    } else {
-      _capture();
-    }
+    if (shoot && mounted) _capture();
   }
 
   Future<void> _onBookFrame(CameraImage image, int now) async {
@@ -394,12 +323,19 @@ class _ScanScreenState extends State<ScanScreen>
     if (shoot && mounted) _captureBook();
   }
 
-  /// Çerçeveler tek karelik kaçırmada kaybolmaz, sayfa sayısı değişince
-  /// hemen atlamaz.
+  /// Çerçeveler kararlı kalır: sayfa sayısı ancak art arda 3 kare aynı yeni
+  /// sayıyı gösterince değişir; arada eski çerçeveler yerinde durur.
   void _showBookPages(List<BookPage> pages) {
-    if (pages.length < _bookQuads.length && ++_bookMisses < 3) return;
+    if (pages.length != _bookQuads.length && _bookQuads.isNotEmpty) {
+      if (pages.length != _bookNext) {
+        _bookNext = pages.length;
+        _bookMisses = 0;
+      }
+      if (++_bookMisses < 3) return;
+    }
     if (pages.length != _bookQuads.length) _clearBookQuads();
     _bookMisses = 0;
+    _bookNext = -1;
     _bookQuads = [
       for (var i = 0; i < pages.length; i++)
         _bookSmoothers[i].update(pages[i].page)!,
@@ -565,118 +501,6 @@ class _ScanScreenState extends State<ScanScreen>
     } else {
       _startStream();
     }
-  }
-
-  /// Akışı durdurmadan çeker, kırpar ve sayfayı doğrudan oturuma ekler.
-  /// [manual]: düğmeye basıldı; tekrar ve netlik denetimi çekimi engellemez.
-  Future<void> _captureContinuous({bool manual = false}) async {
-    final c = _controller;
-    if (c == null || _busy || c.value.isTakingPicture) return;
-    final live = _scanner.current;
-    final liveQuad = live == null ? null : _quad;
-    setState(() => _busy = true);
-    final files = <String>[];
-    var kept = false;
-    try {
-      final shot = await c.takePicture();
-      files.add(shot.path);
-      final dir = await Services.files.sessionDir();
-      final id = const Uuid().v4();
-      final raw = p.join(dir.path, 'raw_$id.jpg');
-      files.add(raw);
-      await File(shot.path).copy(raw);
-
-      final photo = await _cropShot(raw, p.join(dir.path, id), live, liveQuad);
-      files.add(photo.path);
-      final (:bytes, :width, :height) = photo.luma;
-      final blurred =
-          await sharpnessInBackground(bytes, width, height) < minSharpness;
-      if (!mounted) return;
-      // Sayfa çekim sırasında çevrildiyse ya da görüntü bulanıksa yeniden dene.
-      if (!manual &&
-          live != null &&
-          (blurred || !photo.matchesLive) &&
-          _scanner.reject(live)) {
-        return;
-      }
-      _session.addCropped(
-        PageDraft(id: id, rawPath: raw)
-          ..corners = photo.corners
-          ..croppedPath = photo.path,
-      );
-      kept = true;
-      _showLanding([_session.pages.last]);
-      _scanner.captured(id, live ?? photo.signature);
-      _hint = ScanHint.turnPage;
-      HapticFeedback.mediumImpact();
-      _scrollStripToEnd();
-      if (blurred) {
-        _snack('Sayfa ${_session.pages.length} bulanık olabilir');
-      }
-    } on CameraException catch (e) {
-      if (mounted) _snack('Çekim başarısız: ${e.description ?? e.code}');
-    } catch (e) {
-      if (mounted) _snack('Çekim başarısız: $e');
-    } finally {
-      // Tutulan sayfada yalnız kameranın geçici dosyası fazladır.
-      for (final path in kept ? files.take(1) : files) {
-        File(path).delete().ignore();
-      }
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  /// Fotoğraftaki sayfayı kırpar. Fotoğrafta bulunan köşeler canlı görüntüyle
-  /// uyuşmuyorsa (ör. sayfanın içindeki tabloyu bulduysa) canlı köşeleri dener.
-  Future<_Shot> _cropShot(
-    String raw,
-    String outBase,
-    PageSignature? live,
-    List<Offset>? liveQuad,
-  ) async {
-    final turns = (_controller?.description.sensorOrientation ?? 90) ~/ 90;
-
-    Future<_Shot> crop(List<Offset> corners, String suffix) async {
-      final path = '${outBase}_cropped$suffix.jpg';
-      await CvService.warp(raw, corners, path);
-      final luma = await CvService.luma(path, 1600);
-      // Canlı özet sensör yönündedir; aynı köşeden başlat.
-      final signature = PageSignature.fromLuma(
-        luma.bytes,
-        luma.width,
-        luma.height,
-        luma.width,
-        [for (var i = 0; i < 4; i++) CvService.fullPage[(i + turns) % 4]],
-      );
-      return _Shot(
-        path: path,
-        corners: corners,
-        luma: luma,
-        signature: signature,
-        matchesLive: live == null || signature.compare(live).isSameShot,
-      );
-    }
-
-    final detected = await CvService.detectQuad(raw);
-    final first = detected == null && liveQuad != null
-        ? null
-        : await crop(detected ?? CvService.fullPage, '');
-    if (first != null && (first.matchesLive || liveQuad == null)) return first;
-
-    final photoSize = await CvService.luma(raw, 64);
-    final second = await crop(
-      CvService.liveToPhoto(
-        [for (var i = 0; i < 4; i++) liveQuad![(i - turns) % 4]],
-        _streamRatio,
-        math.min(photoSize.width, photoSize.height) /
-            math.max(photoSize.width, photoSize.height),
-      ),
-      '_live',
-    );
-    final best = first == null || second.matchesLive ? second : first;
-    final other = identical(best, second) ? first : second;
-    if (other != null) File(other.path).delete().ignore();
-    return best;
   }
 
   /// Açık kitabı bir kez çeker; önce sol, sonra sağ sayfayı ayrı sayfa olarak
@@ -1028,11 +852,6 @@ class _ScanScreenState extends State<ScanScreen>
                 _buildViewport(cs, tt),
                 const SizedBox(height: 24),
                 _buildModes(cs, tt),
-                if (_continuousActive &&
-                    _session.mode == ScanMode.document) ...[
-                  const SizedBox(height: 16),
-                  _buildBookSwitch(),
-                ],
                 const SizedBox(height: 16),
                 _buildScanModes(cs),
               ],
@@ -1195,9 +1014,6 @@ class _ScanScreenState extends State<ScanScreen>
     );
   }
 
-  int get _matchedPage =>
-      _session.pages.indexWhere((page) => page.id == _scanner.matchedId) + 1;
-
   String get _hintText {
     if (_busy) return 'Çekiliyor…';
     if (_bookActive) {
@@ -1218,12 +1034,10 @@ class _ScanScreenState extends State<ScanScreen>
     return switch (_hint) {
       ScanHint.paused => 'Duraklatıldı',
       ScanHint.searching => 'Sayfayı kadraja al',
-      ScanHint.holdStill || ScanHint.capture =>
-        _scanner.retrying ? 'Net çıkmadı, sabit tut…' : 'Sabit tut…',
+      ScanHint.holdStill || ScanHint.capture => 'Sabit tut…',
       ScanHint.turnPage =>
         'Sayfa ${_session.pages.length} tamam, sıradakine geç',
-      ScanHint.alreadyScanned =>
-        'Sayfa $_matchedPage ile aynı görünüyor. Yine de eklemek için çekim düğmesine bas.',
+      ScanHint.alreadyScanned => 'Bu sayfa zaten eklendi',
     };
   }
 
@@ -1401,7 +1215,7 @@ class _ScanScreenState extends State<ScanScreen>
   }
 
   Widget _buildModes(ColorScheme cs, TextTheme tt) {
-    final idCard = _session.mode == ScanMode.idCard;
+    final document = _session.mode == ScanMode.document;
     final selected = !_autoActive
         ? CaptureMode.manual
         : _continuousActive
@@ -1418,29 +1232,10 @@ class _ScanScreenState extends State<ScanScreen>
               m.label,
               m == selected,
               (m != CaptureMode.manual && !_autoDetectOn) ||
-                      (m == CaptureMode.continuous && idCard)
+                      (m == CaptureMode.continuous && !document)
                   ? null
                   : () => _setMode(m),
             ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildBookSwitch() {
-    return Row(
-      spacing: 8,
-      children: [
-        for (final (label, icon, value) in const [
-          ('Açık kitap', Icons.menu_book, true),
-          ('Tek kâğıt', Icons.description, false),
-        ])
-          ChoiceChip(
-            avatar: Icon(icon, size: 18),
-            showCheckmark: false,
-            label: Text(label),
-            selected: _bookOn == value,
-            onSelected: (_) => _setBook(value),
           ),
       ],
     );
@@ -1546,8 +1341,6 @@ class _ScanScreenState extends State<ScanScreen>
                       : GestureDetector(
                           onTap: () => _bookActive
                               ? _captureBook(manual: true)
-                              : _continuousActive
-                              ? _captureContinuous(manual: true)
                               : _capture(),
                           child: Opacity(
                             opacity: _busy ? 0.5 : 1,
