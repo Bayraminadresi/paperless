@@ -78,7 +78,10 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
     final value = await Services.settings.get('default_format', 'PDF');
     if (!mounted) return;
     setState(() {
-      _format = value == 'JPG' ? 'JPG' : 'PDF';
+      // Birden çok sayfa (sürekli tarama, kitap) hep PDF ile açılır; JPG
+      // yine seçilebilir. Tek sayfada Ayarlar'daki varsayılan geçerli.
+      final many = ScanSession.instance.pages.length > 1;
+      _format = !many && value == 'JPG' ? 'JPG' : 'PDF';
     });
   }
 

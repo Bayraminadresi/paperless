@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import 'db.dart';
 import 'file_store.dart';
 import 'models.dart';
+import 'search_hits.dart';
 
 class ScanRepo {
   final ValueNotifier<int> changes = ValueNotifier<int>(0);
@@ -50,13 +51,7 @@ class ScanRepo {
   }
 
   /// Aramada karşılaştırılan biçim: Türkçe küçük harf, boşluklar tek.
-  static String searchKey(String text) => text
-      .replaceAll('I', 'ı')
-      .replaceAll('İ', 'i')
-      .toLowerCase()
-      .replaceAll('i̇', 'i')
-      .replaceAll(RegExp(r'\s+'), ' ')
-      .trim();
+  static String searchKey(String text) => foldWithMap(text).$1.trim();
 
   Future<ScanRec?> getScan(String id) async {
     final db = await _db;

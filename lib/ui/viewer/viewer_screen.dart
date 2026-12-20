@@ -7,6 +7,7 @@ import 'package:paperless/scan/cv_service.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
+import 'package:paperless/ui/viewer/highlighted_page.dart';
 import 'package:paperless/ui/viewer/sign_page_screen.dart';
 import 'package:paperless/ui/widgets/quick_logo.dart';
 import 'package:share_plus/share_plus.dart';
@@ -14,7 +15,18 @@ import 'package:share_plus/share_plus.dart';
 class ViewerScreen extends StatefulWidget {
   final String scanId;
 
-  const ViewerScreen({super.key, required this.scanId});
+  /// Açılınca gösterilecek sayfa (0'dan).
+  final int initialPage;
+
+  /// Ana ekranda aranan kelime: sayfalarda sarıyla işaretlenir.
+  final String? highlight;
+
+  const ViewerScreen({
+    super.key,
+    required this.scanId,
+    this.initialPage = 0,
+    this.highlight,
+  });
 
   @override
   State<ViewerScreen> createState() => _ViewerScreenState();
@@ -27,11 +39,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   int _index = 0;
   int _bytes = 0;
   bool _rotating = false;
-  PageController _pageCtl = PageController();
+  late PageController _pageCtl = PageController(initialPage: widget.initialPage);
 
   @override
   void initState() {
     super.initState();
+    _index = widget.initialPage;
     _load();
   }
 
@@ -525,9 +538,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   child: Padding(
                     padding: const EdgeInsets.all(8),
                     child: Center(
-                      child: Image.file(
-                        File(_pages[i].imagePath),
-                        fit: BoxFit.contain,
+                      child: HighlightedPage(
+                        path: _pages[i].imagePath,
+                        query: widget.highlight,
                       ),
                     ),
                   ),

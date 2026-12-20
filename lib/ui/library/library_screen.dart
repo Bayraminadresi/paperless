@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:paperless/data/search_hits.dart';
 import 'package:paperless/data/models.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
@@ -129,9 +130,82 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  void _openViewer(ScanRec scan) {
+  void _openViewer(ScanRec scan, [SearchHit? hit]) {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ViewerScreen(scanId: scan.id)),
+      MaterialPageRoute(
+        builder: (_) => ViewerScreen(
+          scanId: scan.id,
+          initialPage: hit == null ? 0 : hit.page - 1,
+          highlight: hit == null ? null : query,
+        ),
+      ),
+    );
+  }
+
+  /// Aranan kelimenin belgede geçtiği ilk yer: sayfa numarası ve çevresi,
+  /// kelime sarıyla. Birden çok yerde geçiyorsa kaç yerde olduğu da yazar.
+  Widget _hitPreview(ColorScheme cs, TextTheme tt, List<SearchHit> hits) {
+    final hit = hits.first;
+    final pages = {for (final h in hits) h.page}.length;
+    final base = tt.bodySmall?.copyWith(color: cs.onSurface, height: 1.35);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: cs.primaryFixed,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Sayfa ${hit.page}',
+                  style: tt.labelSmall?.copyWith(
+                    color: cs.onPrimaryFixedVariant,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (hits.length > 1) ...[
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    pages > 1
+                        ? '${hits.length} yerde, $pages sayfada geçiyor'
+                        : '${hits.length} yerde geçiyor',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tt.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(
+              style: base,
+              children: [
+                TextSpan(text: hit.before),
+                TextSpan(
+                  text: hit.match,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1A1C1E),
+                    backgroundColor: Color(0xFFFFE082),
+                  ),
+                ),
+                TextSpan(text: hit.after),
+              ],
+            ),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
+      ),
     );
   }
 
@@ -359,6 +433,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Widget _scanCard(ColorScheme cs, TextTheme tt, ScanRec scan) {
     final selected = _selected.contains(scan.id);
+    final hits = query.isEmpty
+        ? const <SearchHit>[]
+        : findHits(scan.ocrText ?? '', query);
     return Container(
       decoration: BoxDecoration(
         color: cs.surfaceContainerLowest,
@@ -374,7 +451,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => _selecting ? _toggleSelect(scan) : _openViewer(scan),
+          onTap: () => _selecting
+              ? _toggleSelect(scan)
+              : _openViewer(scan, hits.firstOrNull),
           onLongPress: () {
             if (!_selecting) {
               setState(() {
@@ -411,6 +490,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           color: cs.onSurfaceVariant,
                         ),
                       ),
+                      if (hits.isNotEmpty) _hitPreview(cs, tt, hits),
                     ],
                   ),
                 ),

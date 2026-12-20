@@ -1,14 +1,130 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show PathMetric;
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/ui/library/library_screen.dart' show AppLogo;
 import 'package:paperless/ui/scan/preview_screen.dart';
 import 'package:paperless/ui/scan/save_options_screen.dart';
 
-class PagesScreen extends StatelessWidget {
+class PagesScreen extends StatefulWidget {
   const PagesScreen({super.key});
+
+  @override
+  State<PagesScreen> createState() => _PagesScreenState();
+}
+
+class _PagesScreenState extends State<PagesScreen> {
+  final _scroll = ScrollController();
+  Timer? _autoScroll;
+  double _scrollSpeed = 0;
+
+  @override
+  void dispose() {
+    _autoScroll?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  /// Sürüklerken parmak ekranın üst ya da alt kenarına yaklaşınca liste
+  /// kendiliğinden kayar; kenara ne kadar yakınsa o kadar hızlı.
+  void _onDragMove(Offset global) {
+    final size = MediaQuery.sizeOf(context);
+    const edge = 110.0;
+    final top = MediaQuery.paddingOf(context).top + 64 + edge;
+    final bottom = size.height - 96 - edge;
+    final y = global.dy;
+    _scrollSpeed = y < top
+        ? -((top - y) / edge).clamp(0.0, 1.0) * 14
+        : y > bottom
+        ? ((y - bottom) / edge).clamp(0.0, 1.0) * 14
+        : 0;
+    if (_scrollSpeed == 0) {
+      _autoScroll?.cancel();
+      _autoScroll = null;
+    } else {
+      _autoScroll ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+        if (!_scroll.hasClients) return;
+        final pos = _scroll.position;
+        final to = (pos.pixels + _scrollSpeed).clamp(
+          pos.minScrollExtent,
+          pos.maxScrollExtent,
+        );
+        if (to != pos.pixels) _scroll.jumpTo(to);
+      });
+    }
+  }
+
+  void _onDragEnd() {
+    _autoScroll?.cancel();
+    _autoScroll = null;
+    _scrollSpeed = 0;
+  }
+
+  /// Sayfa kartı basılı tutulunca sürüklenir; başka bir kartın üstüne
+  /// gelince sayfa oraya taşınır, ötekiler kayıp yer açar.
+  Widget _draggableCard(
+    BuildContext context,
+    ColorScheme cs,
+    TextTheme tt,
+    ScanSession session,
+    int i,
+  ) {
+    final page = session.pages[i];
+    return LayoutBuilder(
+      builder: (context, c) {
+        final card = _pageCard(context, cs, tt, session, i);
+        return DragTarget<PageDraft>(
+          onWillAcceptWithDetails: (d) {
+            final from = session.pages.indexOf(d.data);
+            final to = session.pages.indexOf(page);
+            if (from >= 0 && to >= 0 && from != to) {
+              HapticFeedback.selectionClick();
+              session.move(from, to);
+            }
+            return true;
+          },
+          builder: (context, _, _) => LongPressDraggable<PageDraft>(
+            data: page,
+            hapticFeedbackOnStart: true,
+            onDragUpdate: (d) => _onDragMove(d.globalPosition),
+            onDragEnd: (_) => _onDragEnd(),
+            onDraggableCanceled: (_, _) => _onDragEnd(),
+            feedback: Material(
+              type: MaterialType.transparency,
+              child: Transform.scale(
+                scale: 1.06,
+                child: SizedBox(
+                  width: c.maxWidth,
+                  height: c.maxHeight,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(16),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x40000000),
+                          blurRadius: 24,
+                          offset: Offset(0, 10),
+                        ),
+                      ],
+                    ),
+                    child: card,
+                  ),
+                ),
+              ),
+            ),
+            childWhenDragging: CustomPaint(
+              painter: _DashedRRectPainter(color: cs.primary),
+              child: const SizedBox.expand(),
+            ),
+            child: card,
+          ),
+        );
+      },
+    );
+  }
 
   static const _cardShadow = [
     BoxShadow(
@@ -254,6 +370,7 @@ class PagesScreen extends StatelessWidget {
         return Scaffold(
           appBar: _appBar(context, cs),
           body: ListView(
+            controller: _scroll,
             padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
             children: [
               Row(
@@ -284,20 +401,31 @@ class PagesScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              if (pages.length > 1) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Sırayı değiştirmek için sayfaya basılı tut ve sürükle',
+                  style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant),
+                ),
+              ],
               const SizedBox(height: 12),
-              GridView.builder(
+              // Kartlar sayfa kimliğiyle anahtarlanır: sıra değişirken
+              // sürüklenen kartın durumu kaybolmaz.
+              GridView.count(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: pages.length + 1,
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 2,
-                  mainAxisSpacing: 16,
-                  crossAxisSpacing: 16,
-                  childAspectRatio: 3 / 4,
-                ),
-                itemBuilder: (context, i) => i == pages.length
-                    ? _addTile(context, cs, tt)
-                    : _pageCard(context, cs, tt, session, i),
+                crossAxisCount: 2,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 16,
+                childAspectRatio: 3 / 4,
+                children: [
+                  for (var i = 0; i < pages.length; i++)
+                    KeyedSubtree(
+                      key: ValueKey(pages[i].id),
+                      child: _draggableCard(context, cs, tt, session, i),
+                    ),
+                  _addTile(context, cs, tt),
+                ],
               ),
             ],
           ),
