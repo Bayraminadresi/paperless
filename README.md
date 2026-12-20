@@ -8,17 +8,17 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 
 ## Özellikler
 
-- Kamera ile tarama (otomatik / sürekli / manuel çekim, meşale) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak)
-- Sürekli mod (açık kitap): kitabın sınırını beyaz kâğıttan, iki sayfanın ayrımını ortadaki kıvrım çizgisinden bulur; önce solu sonra sağı ekler, sayfa çevrilince devam eder; aynı sayfayı ikinci kez almaz, bulanık çıkanı yeniden dener. Tek kâğıt için otomatik mod kullanılır
+- Kamera ile tarama (otomatik / sürekli / manuel çekim, meşale; tarama hep otomatik modda açılır) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak). Otomatik mod ortada kâğıt yoksa çekmez
+- Sürekli mod (açık kitap): iki sayfayı ortadaki kıvrım çizgisinden ayırır (açık renkli masada da); önce solu sonra sağı ekler, sayfa çevrilince devam eder; aynı sayfayı ikinci kez almaz, bulanık çıkanı yeniden dener. "Bitir" sayfa listesini açar. Tek kâğıt için otomatik mod kullanılır
 - Belge kenarı algılama ve perspektif düzeltme (OpenCV)
-- Düzenleme araçları, sayfa döndürme ve çok sayfalı belge oluşturma
+- Düzenleme araçları (filtre, gölge kaldırma, filigran, çizim), sayfa döndürme ve çok sayfalı belge oluşturma; sayfalar listeden tek tek düzenlenir (önceki/sonraki sayfa), filtre ya da filigran tek dokunuşla tüm sayfalara uygulanır
 - PDF veya JPG olarak kaydetme, paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
 - Klasörler, arama ve belge modları (Belge, Kartvizit, Beyaz Tahta, Fiş)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
 - OCR (isteğe bağlı): belgedeki metni cihazda tanıma; önizlemede metin kutularını seçip kopyalama
 - İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle
 - Kimlik kartı modu: ön ve arka yüz tek A4 sayfaya gerçek boyutta yan yana
-- İlk açılışta kısa tanıtım (Ayarlar → Yardım ile tekrar)
+- İlk açılışta çizimli tanıtım (7 sayfa; Ayarlar → Tanıtımı tekrar göster)
 - Material 3 tasarım, Türkçe arayüz
 
 ## Teknoloji
