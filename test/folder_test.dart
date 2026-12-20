@@ -50,4 +50,19 @@ void main() {
     expect(a.folderId, isNull);
     expect(a.updatedAt, before);
   });
+
+  test('silinen belge listeden kalkar, Geri al ile döner', () async {
+    final repo = ScanRepo();
+    await repo.createScan(
+      id: 'u',
+      title: 'u',
+      format: 'PDF',
+      mode: ScanMode.document,
+      pagePaths: const [],
+    );
+    await repo.softDeleteScan('u');
+    expect((await repo.listScans()).any((s) => s.id == 'u'), isFalse);
+    await repo.restoreScan('u');
+    expect((await repo.listScans()).any((s) => s.id == 'u'), isTrue);
+  });
 }

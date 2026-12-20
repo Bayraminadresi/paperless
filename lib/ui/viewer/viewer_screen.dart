@@ -10,6 +10,7 @@ import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
 import 'package:paperless/ui/viewer/highlighted_page.dart';
 import 'package:paperless/ui/viewer/sign_page_screen.dart';
+import 'package:paperless/ui/widgets/delete_undo.dart';
 import 'package:paperless/ui/widgets/quick_logo.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -464,11 +465,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       shape: _sheetShape,
       builder: (_) => _DeleteSheet(isPdf: scan.format == 'PDF'),
     );
-    if (ok != true) return;
-    await Services.repo.softDeleteScan(scan.id);
-    await Services.repo.purgeScan(scan.id);
-    if (!mounted) return;
+    if (ok != true || !mounted) return;
+    // Bildirim ana ekranda görünür; "Geri al" belgeyi geri getirir.
+    final messenger = ScaffoldMessenger.of(context);
     Navigator.of(context).pop();
+    deleteWithUndo(messenger, [scan]);
   }
 
   @override
@@ -970,8 +971,9 @@ class _DeleteSheet extends StatelessWidget {
       onConfirm: () => Navigator.of(context).pop(true),
       body: Text(
         isPdf
-            ? "PDF cihazından kaldırılır. Bu işlem geri alınamaz."
-            : 'Görseller cihazından kaldırılır. Bu işlem geri alınamaz.',
+            ? 'PDF cihazından kaldırılır. Birkaç saniye içinde geri alabilirsin.'
+            : 'Görseller cihazından kaldırılır. Birkaç saniye içinde geri '
+                  'alabilirsin.',
         style: TextStyle(
           fontSize: 14,
           height: 20 / 14,

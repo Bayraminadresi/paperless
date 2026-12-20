@@ -263,6 +263,32 @@ class ScanRepo {
     changes.value++;
   }
 
+  /// Silinmiş sayılan (geri alınabilir) belgeyi geri getirir.
+  Future<void> restoreScan(String id) async {
+    final db = await _db;
+    await db.update(
+      'scans',
+      {'deletedAt': null},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    changes.value++;
+  }
+
+  /// Geri alma süresi bitmeden uygulama kapandıysa kalan silinmişleri
+  /// tamamen siler (açılışta).
+  Future<void> purgeDeleted() async {
+    final db = await _db;
+    final rows = await db.query(
+      'scans',
+      columns: ['id'],
+      where: 'deletedAt IS NOT NULL',
+    );
+    for (final r in rows) {
+      await purgeScan(r['id'] as String);
+    }
+  }
+
   /// Physically removes the scan: pages + scan row + local files.
   Future<void> purgeScan(String id) async {
     final db = await _db;

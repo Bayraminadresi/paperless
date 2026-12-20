@@ -37,6 +37,7 @@ class DocumentFiles {
       }
     }
     if (format == 'PDF') await _writePdf(scanId, pagePaths, pages);
+    await _pruneOcrCache(pagePaths);
     return (
       text: pages?.map((e) => e.text).join('\n\n').trim(),
       failed: failed,
@@ -50,7 +51,9 @@ class DocumentFiles {
     String title,
     List<String> sources,
   ) async {
-    final dir = Directory(p.join((await getTemporaryDirectory()).path, 'share'));
+    final dir = Directory(
+      p.join((await getTemporaryDirectory()).path, 'share'),
+    );
     if (await dir.exists()) await dir.delete(recursive: true);
     await dir.create(recursive: true);
     final name = safeFileName(title);
@@ -123,12 +126,25 @@ class DocumentFiles {
     return !await File(p.join(dir.path, _marker)).exists();
   }
 
-  static Future<void> addTextLayer(String scanId, List<String> pagePaths) async {
+  static Future<void> addTextLayer(
+    String scanId,
+    List<String> pagePaths,
+  ) async {
     await _writePdf(
       scanId,
       pagePaths,
       await Services.ocr.recognizePages(pagePaths),
     );
+  }
+
+  /// Belgede artık olmayan sayfaların OCR kayıtlarını siler.
+  static Future<void> _pruneOcrCache(List<String> pagePaths) async {
+    if (pagePaths.isEmpty) return;
+    try {
+      await OcrCache.prune(OcrCache.dirFor(pagePaths.first), {
+        for (final path in pagePaths) await OcrCache.keyOf(path),
+      });
+    } catch (_) {}
   }
 
   static Future<void> _writePdf(

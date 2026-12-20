@@ -18,5 +18,8 @@ class Services {
     } catch (_) {}
     settings = SettingsRepo();
     repo = ScanRepo();
+    try {
+      await repo.purgeDeleted();
+    } catch (_) {}
   }
 }

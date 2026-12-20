@@ -5,6 +5,7 @@ import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
 import 'package:paperless/ui/viewer/viewer_screen.dart';
 import 'package:paperless/ui/widgets/confirm_dialog.dart';
+import 'package:paperless/ui/widgets/delete_undo.dart';
 import 'package:paperless/ui/widgets/folder_picker.dart';
 import 'package:paperless/ui/widgets/new_folder_dialog.dart';
 import 'package:paperless/ui/widgets/rename_dialog.dart';
@@ -85,15 +86,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
     await Services.repo.renameScan(scan.id, title);
   }
 
-  Future<void> _deleteNow(ScanRec scan) async {
-    await Services.repo.softDeleteScan(scan.id);
-    await Services.repo.purgeScan(scan.id);
-  }
-
   Future<void> _delete(ScanRec scan) async {
     final ok = await showConfirmDialog(context, '"${scan.title}" silinsin mi?');
-    if (!ok) return;
-    await _deleteNow(scan);
+    if (!ok || !mounted) return;
+    await deleteWithUndo(ScaffoldMessenger.of(context), [scan]);
   }
 
   Future<void> _deleteSelected(List<ScanRec> all) async {
@@ -103,15 +99,12 @@ class _LibraryScreenState extends State<LibraryScreen> {
       context,
       '${targets.length} belge silinsin mi?',
     );
-    if (!ok) return;
-    for (final s in targets) {
-      await _deleteNow(s);
-    }
-    if (!mounted) return;
+    if (!ok || !mounted) return;
     setState(() {
       _selected.clear();
       _selecting = false;
     });
+    await deleteWithUndo(ScaffoldMessenger.of(context), targets);
   }
 
   /// Belgeleri seçilen klasöre taşır; birden çoksa seçim modu kapanır.
