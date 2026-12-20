@@ -118,7 +118,9 @@ class _ScanScreenState extends State<ScanScreen>
     final v = await Services.settings.get('capture_mode', 'auto');
     if (!mounted) return;
     setState(() {
-      _mode = CaptureMode.values.asNameMap()[v] ?? CaptureMode.auto;
+      // Sürekli mod açık kitap içindir; tarama hep Otomatik'te açılır.
+      final saved = CaptureMode.values.asNameMap()[v] ?? CaptureMode.auto;
+      _mode = saved == CaptureMode.continuous ? CaptureMode.auto : saved;
     });
     _syncScreenOn();
   }
@@ -1389,10 +1391,12 @@ class _ScanScreenState extends State<ScanScreen>
                 ),
               Expanded(
                 child: Center(
+                  // Sürekli taramanın sonu: çekilenler gözden geçirilip
+                  // kaydedilir.
                   child: _squareButton(
                     cs,
-                    Icons.layers,
-                    'Sayfalar',
+                    _continuousActive ? Icons.done_all : Icons.layers,
+                    _continuousActive ? 'Bitir' : 'Sayfalar',
                     _session.pages.isEmpty ? null : _openPages,
                     badge: _session.pages.length,
                   ),

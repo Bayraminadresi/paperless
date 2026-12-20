@@ -19,9 +19,17 @@ import 'package:share_plus/share_plus.dart';
 enum _Tool { color, watermark, draw, signature }
 
 class PreviewScreen extends StatefulWidget {
-  const PreviewScreen({super.key, required this.pageIndex});
+  const PreviewScreen({
+    super.key,
+    required this.pageIndex,
+    this.fromPages = false,
+  });
 
   final int pageIndex;
+
+  /// Sayfalar listesinden tek sayfayı düzenlemek için açıldı: belge buradan
+  /// kaydedilmez, "Tamam" listeye döner; sayfalar arasında gezinilebilir.
+  final bool fromPages;
 
   @override
   State<PreviewScreen> createState() => _PreviewScreenState();
@@ -44,8 +52,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
   );
   late double _wmOpacity = _page.edit.watermarkOpacity;
   late List<Stroke> _strokes = List.of(_page.edit.strokes);
-  late List<SignaturePlacement> _signatures =
-      _page.edit.signatures.map((s) => s.copy()).toList();
+  late List<SignaturePlacement> _signatures = _page.edit.signatures
+      .map((s) => s.copy())
+      .toList();
   int _penColor = _penColors.first;
   double _strokeWidth = 0.006;
 
@@ -92,7 +101,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
   void _snack(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _loadImageSize() async {
@@ -172,7 +182,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final wm = _wmOn ? _wmCtl.text.trim() : '';
     final strokes = List<Stroke>.of(_strokes);
     final signatures = _signatures.map((s) => s.copy()).toList();
-    final hasEdits = _filterActive ||
+    final hasEdits =
+        _filterActive ||
         wm.isNotEmpty ||
         strokes.isNotEmpty ||
         signatures.isNotEmpty;
@@ -206,7 +217,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
       );
       final dir = await Services.files.sessionDir();
       // Her kayıtta yeni ad: aynı yolda küçük resimler eski görüntüyü tutar.
-      final path = '${dir.path}${Platform.pathSeparator}'
+      final path =
+          '${dir.path}${Platform.pathSeparator}'
           'edited_${_page.id}_${DateTime.now().microsecondsSinceEpoch}.jpg';
       await File(path).writeAsBytes(out, flush: true);
       _page.editedPath = path;
@@ -237,7 +249,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
       await _flushEdits();
       final turns = (_page.turns + 1) % 4;
       final dir = await Services.files.sessionDir();
-      final path = '${dir.path}${Platform.pathSeparator}'
+      final path =
+          '${dir.path}${Platform.pathSeparator}'
           'cropped_${_page.id}_${DateTime.now().microsecondsSinceEpoch}.jpg';
       await CvService.warp(
         _page.rawPath,
@@ -412,9 +425,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Offset _norm(Offset p, Size box) => Offset(
-        (p.dx / box.width).clamp(0.0, 1.0),
-        (p.dy / box.height).clamp(0.0, 1.0),
-      );
+    (p.dx / box.width).clamp(0.0, 1.0),
+    (p.dy / box.height).clamp(0.0, 1.0),
+  );
 
   void _startStroke(Offset p, Size box) {
     setState(() {
@@ -446,7 +459,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
   Future<void> _share() async {
     await _flush();
     try {
-      await SharePlus.instance.share(ShareParams(files: [XFile(_page.finalPath)]));
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(_page.finalPath)]),
+      );
     } catch (e) {
       _snack('Paylaşılamadı: $e');
     }
@@ -457,7 +472,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
-        builder: (_) => CropScreen(pageIndex: widget.pageIndex),
+        builder: (_) => CropScreen(
+          pageIndex: widget.pageIndex,
+          fromPages: widget.fromPages,
+        ),
       ),
     );
   }
@@ -469,25 +487,45 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   Future<void> _openPages() async {
+    if (widget.fromPages) return _back();
     await _flush();
     if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PagesScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PagesScreen()));
   }
 
   Future<void> _openSave() async {
     await _flush();
     if (!mounted) return;
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SaveOptionsScreen()),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const SaveOptionsScreen()));
   }
 
+  /// Düzenlemeler kaydedilmeden çıkılmaz (telefonun geri tuşu dahil).
   Future<void> _back() async {
+    if (_leaving) return;
+    _leaving = true;
     await _flush();
     if (!mounted) return;
-    Navigator.of(context).maybePop();
+    Navigator.of(context).pop();
+  }
+
+  bool _leaving = false;
+
+  /// Önceki ya da sonraki sayfanın düzenlemesine geçer.
+  Future<void> _goTo(int index) async {
+    if (_leaving) return;
+    _leaving = true;
+    await _flush();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        pageBuilder: (_, _, _) =>
+            PreviewScreen(pageIndex: index, fromPages: true),
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+      ),
+    );
   }
 
   // ------------------------------------------------------------------ UI
@@ -498,9 +536,14 @@ class _PreviewScreenState extends State<PreviewScreen> {
     final pageCount = ScanSession.instance.pages.length;
 
     return PopScope(
-      canPop: !_toolsOpen,
+      canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) _closeTools();
+        if (didPop) return;
+        if (_toolsOpen) {
+          _closeTools();
+        } else {
+          _back();
+        }
       },
       child: Scaffold(
         backgroundColor: cs.surface,
@@ -588,7 +631,8 @@ class _PreviewScreenState extends State<PreviewScreen> {
     }
     final drawing = _toolsOpen && _tool == _Tool.draw;
     final signing = _toolsOpen && _tool == _Tool.signature;
-    final showWatermark = _wmCtl.text.trim().isNotEmpty &&
+    final showWatermark =
+        _wmCtl.text.trim().isNotEmpty &&
         (_wmOn || (_toolsOpen && _tool == _Tool.watermark));
 
     final content = Padding(
@@ -601,10 +645,12 @@ class _PreviewScreenState extends State<PreviewScreen> {
               final box = Size(c.maxWidth, c.maxHeight);
               return GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onPanStart:
-                    drawing ? (d) => _startStroke(d.localPosition, box) : null,
-                onPanUpdate:
-                    drawing ? (d) => _extendStroke(d.localPosition, box) : null,
+                onPanStart: drawing
+                    ? (d) => _startStroke(d.localPosition, box)
+                    : null,
+                onPanUpdate: drawing
+                    ? (d) => _extendStroke(d.localPosition, box)
+                    : null,
                 child: ClipRect(
                   child: Stack(
                     fit: StackFit.expand,
@@ -679,16 +725,18 @@ class _PreviewScreenState extends State<PreviewScreen> {
           child: Stack(
             children: [
               Center(
-                child: Text(
-                  'Önizleme',
-                  style: TextStyle(
-                    fontSize: 18,
-                    height: 24 / 18,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -0.2,
-                    color: cs.onSurface,
-                  ),
-                ),
+                child: widget.fromPages
+                    ? _pageNav(cs, pageCount)
+                    : Text(
+                        'Önizleme',
+                        style: TextStyle(
+                          fontSize: 18,
+                          height: 24 / 18,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                          color: cs.onSurface,
+                        ),
+                      ),
               ),
               Align(
                 alignment: Alignment.centerLeft,
@@ -768,24 +816,58 @@ class _PreviewScreenState extends State<PreviewScreen> {
         minimum: const EdgeInsets.only(bottom: 8),
         child: Row(
           children: [
-            Expanded(child: _BarButton(label: 'Araçlar', onTap: _openTools)),
+            Expanded(
+              child: _BarButton(label: 'Araçlar', onTap: _openTools),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: _BarButton(label: 'OCR', onTap: _runOcr, busy: _ocrBusy),
             ),
             const SizedBox(width: 8),
-            Expanded(child: _BarButton(label: 'Paylaş', onTap: _share)),
+            Expanded(
+              child: _BarButton(label: 'Paylaş', onTap: _share),
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: _BarButton(
-                label: 'Kaydet',
+                label: widget.fromPages ? 'Tamam' : 'Kaydet',
                 primary: true,
-                onTap: _openSave,
+                onTap: widget.fromPages ? _back : _openSave,
               ),
             ),
           ],
         ),
       ),
+    );
+  }
+
+  /// "‹ Sayfa 3 / 20 ›": listeye dönmeden sıradaki sayfayı düzenlemek için.
+  Widget _pageNav(ColorScheme cs, int pageCount) {
+    final i = widget.pageIndex;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Önceki sayfa',
+          onPressed: i > 0 ? () => _goTo(i - 1) : null,
+          icon: const Icon(Icons.chevron_left),
+        ),
+        Text(
+          'Sayfa ${i + 1} / $pageCount',
+          style: TextStyle(
+            fontSize: 18,
+            height: 24 / 18,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+            color: cs.onSurface,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Sonraki sayfa',
+          onPressed: i < pageCount - 1 ? () => _goTo(i + 1) : null,
+          icon: const Icon(Icons.chevron_right),
+        ),
+      ],
     );
   }
 
@@ -818,7 +900,9 @@ class _PreviewScreenState extends State<PreviewScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            Expanded(child: _BarButton(label: 'Kapat', onTap: _closeOcr)),
+            Expanded(
+              child: _BarButton(label: 'Kapat', onTap: _closeOcr),
+            ),
           ],
         ),
       ),
@@ -958,7 +1042,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Icon(actionIcon, size: 22, color: cs.onPrimaryContainer),
+                          Icon(
+                            actionIcon,
+                            size: 22,
+                            color: cs.onPrimaryContainer,
+                          ),
                           const SizedBox(width: 8),
                           Text(
                             actionLabel,
@@ -1097,8 +1185,10 @@ class _PreviewScreenState extends State<PreviewScreen> {
             hintText: 'Filigran yazısı',
             filled: true,
             fillColor: cs.surfaceContainerLow,
-            contentPadding:
-                const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 24,
+              vertical: 18,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(999),
               borderSide: BorderSide.none,
@@ -1181,7 +1271,11 @@ class _PreviewScreenState extends State<PreviewScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.only(left: 4),
-              child: Icon(Icons.line_weight, size: 24, color: cs.onSurfaceVariant),
+              child: Icon(
+                Icons.line_weight,
+                size: 24,
+                color: cs.onSurfaceVariant,
+              ),
             ),
             Expanded(
               child: Slider(
@@ -1217,15 +1311,16 @@ class _StrokePainter extends CustomPainter {
         ..style = PaintingStyle.stroke;
       if (s.points.length == 1) {
         final p = s.points.first;
-        canvas.drawPoints(
-          ui.PointMode.points,
-          [Offset(p.dx * size.width, p.dy * size.height)],
-          paint,
-        );
+        canvas.drawPoints(ui.PointMode.points, [
+          Offset(p.dx * size.width, p.dy * size.height),
+        ], paint);
         continue;
       }
       final path = Path()
-        ..moveTo(s.points.first.dx * size.width, s.points.first.dy * size.height);
+        ..moveTo(
+          s.points.first.dx * size.width,
+          s.points.first.dy * size.height,
+        );
       for (final p in s.points.skip(1)) {
         path.lineTo(p.dx * size.width, p.dy * size.height);
       }
@@ -1281,11 +1376,7 @@ class _MenuRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: [
-        Icon(icon, size: 20),
-        const SizedBox(width: 12),
-        Text(label),
-      ],
+      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
     );
   }
 }
@@ -1344,7 +1435,11 @@ class _ToolTile extends StatelessWidget {
 
 /// Filtre seçimi ve "Geri al" için 40px hap düğme.
 class _Chip extends StatelessWidget {
-  const _Chip({required this.label, required this.selected, required this.onTap});
+  const _Chip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   final String label;
   final bool selected;
@@ -1430,15 +1525,15 @@ class _BarButton extends StatelessWidget {
                     child: CircularProgressIndicator(strokeWidth: 2, color: fg),
                   )
                 : Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: fg,
-              ),
-            ),
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: fg,
+                    ),
+                  ),
           ),
         ),
       ),

@@ -12,9 +12,16 @@ import 'package:paperless/ui/widgets/quick_logo.dart';
 import 'package:uuid/uuid.dart';
 
 class CropScreen extends StatefulWidget {
-  const CropScreen({super.key, required this.pageIndex});
+  const CropScreen({
+    super.key,
+    required this.pageIndex,
+    this.fromPages = false,
+  });
 
   final int pageIndex;
+
+  /// Sayfalar listesinden açıldı: kırpınca o sayfanın düzenlemesine dönülür.
+  final bool fromPages;
 
   @override
   State<CropScreen> createState() => _CropScreenState();
@@ -54,8 +61,10 @@ class _CropScreenState extends State<CropScreen> {
       final bytes = await File(_page.rawPath).readAsBytes();
       final codec = await ui.instantiateImageCodec(bytes);
       final frame = await codec.getNextFrame();
-      _imageSize =
-          Size(frame.image.width.toDouble(), frame.image.height.toDouble());
+      _imageSize = Size(
+        frame.image.width.toDouble(),
+        frame.image.height.toDouble(),
+      );
       frame.image.dispose();
       codec.dispose();
       if (existing == null) {
@@ -65,9 +74,9 @@ class _CropScreenState extends State<CropScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Kenar algılama başarısız: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Kenar algılama başarısız: $e')));
       }
     }
     if (!mounted) return;
@@ -85,9 +94,8 @@ class _CropScreenState extends State<CropScreen> {
   }
 
   void _showNotFound() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Kenar bulunamadı')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('Kenar bulunamadı')));
   }
 
   Future<void> _autoDetect() async {
@@ -97,9 +105,9 @@ class _CropScreenState extends State<CropScreen> {
       quad = await CvService.detectQuad(_page.rawPath);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Kenar algılama başarısız: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Kenar algılama başarısız: $e')));
       }
     }
     if (!mounted) return;
@@ -121,13 +129,9 @@ class _CropScreenState extends State<CropScreen> {
     try {
       final dir = await Services.files.sessionDir();
       await dir.create(recursive: true);
-      final outPath = '${dir.path}${Platform.pathSeparator}cropped_${_page.id}.jpg';
-      await CvService.warp(
-        _page.rawPath,
-        corners,
-        outPath,
-        turns: _page.turns,
-      );
+      final outPath =
+          '${dir.path}${Platform.pathSeparator}cropped_${_page.id}.jpg';
+      await CvService.warp(_page.rawPath, corners, outPath, turns: _page.turns);
       _page.croppedPath = outPath;
       _page.editedPath = null;
       _page.edit = EditState();
@@ -141,15 +145,17 @@ class _CropScreenState extends State<CropScreen> {
       }
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
-          builder: (_) => PreviewScreen(pageIndex: widget.pageIndex),
+          builder: (_) => PreviewScreen(
+            pageIndex: widget.pageIndex,
+            fromPages: widget.fromPages,
+          ),
         ),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _loading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Kırpma uygulanamadı: $e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Kırpma uygulanamadı: $e')));
     }
   }
 
@@ -376,7 +382,8 @@ class _CropScreenState extends State<CropScreen> {
       builder: (context, box) {
         final size = _imageSize;
         if (size == null) return const SizedBox.shrink();
-        final scale = (box.maxWidth / size.width) < (box.maxHeight / size.height)
+        final scale =
+            (box.maxWidth / size.width) < (box.maxHeight / size.height)
             ? box.maxWidth / size.width
             : box.maxHeight / size.height;
         final fitted = Size(size.width * scale, size.height * scale);
@@ -409,10 +416,12 @@ class _CropScreenState extends State<CropScreen> {
             if (corners != null)
               for (int i = 0; i < corners.length; i++)
                 Positioned(
-                  left: rect.left +
+                  left:
+                      rect.left +
                       corners[i].dx * rect.width -
                       _handleHitSize / 2,
-                  top: rect.top +
+                  top:
+                      rect.top +
                       corners[i].dy * rect.height -
                       _handleHitSize / 2,
                   width: _handleHitSize,

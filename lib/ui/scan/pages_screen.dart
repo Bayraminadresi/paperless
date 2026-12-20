@@ -49,9 +49,7 @@ class PagesScreen extends StatelessWidget {
       ),
       title: Text(
         'Yeni belge',
-        style: Theme.of(context)
-            .textTheme
-            .titleMedium
+        style: Theme.of(context).textTheme.titleMedium
             ?.copyWith(fontWeight: FontWeight.w700),
       ),
     );
@@ -80,7 +78,8 @@ class PagesScreen extends StatelessWidget {
               onTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => PreviewScreen(pageIndex: i),
+                    builder: (_) =>
+                        PreviewScreen(pageIndex: i, fromPages: true),
                   ),
                 );
               },
@@ -213,8 +212,9 @@ class PagesScreen extends StatelessWidget {
                     backgroundColor: cs.primaryContainer,
                     foregroundColor: cs.onPrimaryContainer,
                     shape: const StadiumBorder(),
-                    textStyle:
-                        tt.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+                    textStyle: tt.labelLarge?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   onPressed: () {
                     Navigator.of(context).push(
@@ -260,13 +260,16 @@ class PagesScreen extends StatelessWidget {
                 children: [
                   Text(
                     'Sayfalar',
-                    style:
-                        tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                    style: tt.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 2,
+                    ),
                     decoration: BoxDecoration(
                       color: cs.primaryFixed,
                       borderRadius: BorderRadius.circular(20),
@@ -317,10 +320,7 @@ class _DashedRRectPainter extends CustomPainter {
       ..strokeWidth = 2;
     final path = Path()
       ..addRRect(
-        RRect.fromRectAndRadius(
-          Offset.zero & size,
-          const Radius.circular(16),
-        ),
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(16)),
       );
     const dash = 8.0;
     const gap = 6.0;
