@@ -43,7 +43,7 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final ScanSession _session = ScanSession.instance;
   CameraController? _controller;
   bool _loading = true;
@@ -51,6 +51,12 @@ class _ScanScreenState extends State<ScanScreen>
   String? _error;
   bool _torch = false;
   bool _busy = false;
+
+  /// Üstte başka ekran (kırpma, sayfalar) açıkken akış başlamaz.
+  bool _covered = false;
+
+  /// Arka plana geçerken kamera bırakıldı; dönünce yeniden açılır.
+  bool _released = false;
 
   // Canlı algılama
   List<Offset>? _quad; // ekran (portre) normalize koordinatları
@@ -108,8 +114,40 @@ class _ScanScreenState extends State<ScanScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadMode();
     _initCamera();
+  }
+
+  /// Uygulama arka plana geçince kamera bırakılır (meşale, ekran açık
+  /// kalmasın; başka uygulama kamerayı kullanabilsin), dönünce yeniden açılır.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _releaseCamera();
+    } else if (state == AppLifecycleState.resumed && _released) {
+      _released = false;
+      _initCamera();
+    }
+  }
+
+  Future<void> _releaseCamera() async {
+    final c = _controller;
+    if (c == null || _busy) return;
+    await _stopStream();
+    if (!mounted || _controller != c) return;
+    setState(() {
+      _controller = null;
+      _torch = false;
+      _loading = true; // önizleme dönünce yeniden kurulur
+      _released = true;
+    });
+    try {
+      await c.setFlashMode(FlashMode.off);
+    } catch (_) {}
+    await c.dispose();
   }
 
   Future<void> _loadMode() async {
@@ -187,6 +225,7 @@ class _ScanScreenState extends State<ScanScreen>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _secAnim?.removeStatusListener(_onCoveredStatus);
     _streaming = false;
     _syncScreenOn();
@@ -202,9 +241,11 @@ class _ScanScreenState extends State<ScanScreen>
 
   void _onCoveredStatus(AnimationStatus status) {
     if (status == AnimationStatus.forward) {
+      _covered = true;
       _stopStream();
       _turnTorchOff(); // sürekli taramada çekim flaşı kapatmaz
     } else if (status == AnimationStatus.dismissed) {
+      _covered = false;
       _dropUncropped();
       _trimIdPages();
       _startStream();
@@ -233,7 +274,13 @@ class _ScanScreenState extends State<ScanScreen>
 
   Future<void> _startStream() async {
     final c = _controller;
-    if (c == null || _streaming || !mounted || !c.value.isInitialized) return;
+    if (c == null ||
+        _streaming ||
+        _covered ||
+        !mounted ||
+        !c.value.isInitialized) {
+      return;
+    }
     // Kenar algılama hep açık: Ayarlar'daki anahtar kaldırıldı (kapatılınca
     // Otomatik ve Sürekli mod hiç çalışmıyordu). Eski ayar yok sayılır.
     if (!mounted || _streaming) return;

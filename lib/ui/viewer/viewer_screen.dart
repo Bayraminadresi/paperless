@@ -408,7 +408,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _share() async {
     final scan = _scan;
     if (scan == null || _pages.isEmpty) return;
-    final List<XFile> files;
     if (scan.format == 'PDF') {
       // Eski sürümde kaydedilmiş PDF'lere metin katmanını ilk paylaşımda ekle.
       try {
@@ -422,11 +421,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
       } catch (_) {
         // Metin katmanı eklenemezse mevcut PDF paylaşılır.
       }
-      files = [XFile((await DocumentFiles.pdfOf(scan.id)).path)];
-    } else {
-      files = _pages.map((p) => XFile(p.imagePath)).toList();
     }
     try {
+      // Alıcıda "document.pdf" / "page_0.jpg" değil belgenin adı görünsün.
+      final sources = scan.format == 'PDF'
+          ? [(await DocumentFiles.pdfOf(scan.id)).path]
+          : _pages.map((p) => p.imagePath).toList();
+      final files = [
+        for (final path in await DocumentFiles.namedCopies(scan.title, sources))
+          XFile(path),
+      ];
       await SharePlus.instance.share(ShareParams(files: files));
     } catch (e) {
       if (mounted) {

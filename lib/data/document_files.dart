@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../ocr/ocr_service.dart';
 import '../services.dart';
@@ -40,6 +41,39 @@ class DocumentFiles {
       text: pages?.map((e) => e.text).join('\n\n').trim(),
       failed: failed,
     );
+  }
+
+  /// Paylaşım için dosyaları belgenin adıyla geçici klasöre kopyalar
+  /// (`Fatura.pdf`, birden çok görselde `Fatura (1).jpg`…). Önceki
+  /// paylaşımın kopyaları silinir.
+  static Future<List<String>> namedCopies(
+    String title,
+    List<String> sources,
+  ) async {
+    final dir = Directory(p.join((await getTemporaryDirectory()).path, 'share'));
+    if (await dir.exists()) await dir.delete(recursive: true);
+    await dir.create(recursive: true);
+    final name = safeFileName(title);
+    return [
+      for (var i = 0; i < sources.length; i++)
+        (await File(sources[i]).copy(
+          p.join(
+            dir.path,
+            '$name${sources.length > 1 ? ' (${i + 1})' : ''}'
+            '${p.extension(sources[i])}',
+          ),
+        )).path,
+    ];
+  }
+
+  /// Dosya adında olamayacak karakterleri atar; boş kalırsa "Belge".
+  static String safeFileName(String title) {
+    final name = title
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), '_')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final short = name.length > 80 ? name.substring(0, 80).trim() : name;
+    return short.isEmpty || short.startsWith('.') ? 'Belge' : short;
   }
 
   static bool _backfilling = false;

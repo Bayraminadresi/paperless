@@ -1,6 +1,7 @@
 package com.paperless.paperless
 
 import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -14,10 +15,16 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getApkPath" -> result.success(applicationInfo.sourceDir)
                     "getVersionName" -> {
-                        val info = packageManager.getPackageInfo(
-                            packageName,
-                            PackageManager.PackageInfoFlags.of(0)
-                        )
+                        // PackageInfoFlags yalnız Android 13+; eskilerde çökerdi.
+                        val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            packageManager.getPackageInfo(
+                                packageName,
+                                PackageManager.PackageInfoFlags.of(0)
+                            )
+                        } else {
+                            @Suppress("DEPRECATION")
+                            packageManager.getPackageInfo(packageName, 0)
+                        }
                         result.success(info.versionName ?: "0")
                     }
                     else -> result.notImplemented()
