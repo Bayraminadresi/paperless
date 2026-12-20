@@ -24,7 +24,6 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
   String _format = 'PDF';
   bool _saving = false;
   String _progress = '';
-  bool _runOcr = true;
   String? _error;
   List<FolderRec> _folders = [];
   String? _folderId;
@@ -77,11 +76,9 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
 
   Future<void> _loadDefaultFormat() async {
     final value = await Services.settings.get('default_format', 'PDF');
-    final ocr = await Services.settings.get('run_ocr', 'true');
     if (!mounted) return;
     setState(() {
       _format = value == 'JPG' ? 'JPG' : 'PDF';
-      _runOcr = ocr != 'false';
     });
   }
 
@@ -104,7 +101,7 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
         scanId: scanId,
         format: _format,
         pagePaths: paths,
-        recognize: _runOcr,
+        recognize: true, // her belgede metin tanınır: aramada bulunsun
         onPage: (n) => _showProgress(n, paths.length),
       );
       await Services.repo.createScan(
@@ -169,7 +166,7 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
         scanId: scanId,
         format: scan.format,
         pagePaths: all,
-        recognize: scan.ocrText != null,
+        recognize: true,
         onPage: (n) => _showProgress(n, all.length),
       );
       await Services.repo.replacePages(scanId, all, ocrText: ocr.text);
@@ -202,107 +199,93 @@ class _SaveOptionsScreenState extends State<SaveOptionsScreen> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-      appBar: AppBar(title: const Text('Kaydetme Seçenekleri')),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: ListView(
-          children: [
-            if (append)
-              Text(
-                '${ScanSession.instance.pages.length} sayfa belgenin sonuna eklenecek.',
-              )
-            else ...[
-            TextField(
-              controller: _nameController,
-              enabled: !_saving,
-              decoration: InputDecoration(
-                labelText: 'Ad',
-                errorText: _error,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const SizedBox(height: 24),
-            const Text('Format'),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final f in const ['PDF', 'JPG'])
-                  ChoiceChip(
-                    label: Text(f),
-                    selected: _format == f,
-                    onSelected: _saving ? null : (_) => setState(() => _format = f),
+        appBar: AppBar(title: const Text('Kaydetme Seçenekleri')),
+        body: Padding(
+          padding: const EdgeInsets.all(16),
+          child: ListView(
+            children: [
+              if (append)
+                Text(
+                  '${ScanSession.instance.pages.length} sayfa belgenin sonuna eklenecek.',
+                )
+              else ...[
+                TextField(
+                  controller: _nameController,
+                  enabled: !_saving,
+                  decoration: InputDecoration(
+                    labelText: 'Ad',
+                    errorText: _error,
+                    border: const OutlineInputBorder(),
                   ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            InputDecorator(
-              decoration: const InputDecoration(
-                labelText: 'Klasör',
-                border: OutlineInputBorder(),
-              ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  isExpanded: true,
-                  isDense: true,
-                  value: _folderId ?? _noFolder,
-                  items: [
-                    const DropdownMenuItem(
-                      value: _noFolder,
-                      child: Text('Klasörsüz'),
-                    ),
-                    for (final f in _folders)
-                      DropdownMenuItem(value: f.id, child: Text(f.name)),
-                    const DropdownMenuItem(
-                      value: _newFolder,
-                      child: Text('Yeni klasör…'),
-                    ),
-                  ],
-                  onChanged: _saving ? null : _onFolderChanged,
                 ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Metni tanı (OCR)'),
-              subtitle: Text(
-                _format == 'PDF'
-                    ? "PDF'in içinde arama ve kopyalama yapılabilir"
-                    : 'Uygulamadaki aramada kullanılır',
-              ),
-              value: _runOcr,
-              onChanged: _saving
-                  ? null
-                  : (v) {
-                      setState(() => _runOcr = v);
-                      Services.settings.set('run_ocr', v ? 'true' : 'false');
-                    },
-            ),
+                const SizedBox(height: 24),
+                const Text('Format'),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final f in const ['PDF', 'JPG'])
+                      ChoiceChip(
+                        label: Text(f),
+                        selected: _format == f,
+                        onSelected: _saving
+                            ? null
+                            : (_) => setState(() => _format = f),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 24),
+                InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Klasör',
+                    border: OutlineInputBorder(),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isExpanded: true,
+                      isDense: true,
+                      value: _folderId ?? _noFolder,
+                      items: [
+                        const DropdownMenuItem(
+                          value: _noFolder,
+                          child: Text('Klasörsüz'),
+                        ),
+                        for (final f in _folders)
+                          DropdownMenuItem(value: f.id, child: Text(f.name)),
+                        const DropdownMenuItem(
+                          value: _newFolder,
+                          child: Text('Yeni klasör…'),
+                        ),
+                      ],
+                      onChanged: _saving ? null : _onFolderChanged,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              if (append && _error != null) ...[
+                const SizedBox(height: 16),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              const SizedBox(height: 32),
+              if (_saving)
+                Column(
+                  children: [
+                    const CircularProgressIndicator(),
+                    const SizedBox(height: 12),
+                    Text(_progress.isEmpty ? 'Kaydediliyor…' : _progress),
+                  ],
+                )
+              else
+                FilledButton.icon(
+                  onPressed: appendId != null ? () => _append(appendId) : _save,
+                  icon: Icon(append ? Icons.playlist_add : Icons.save),
+                  label: Text(append ? 'Belgeye ekle' : 'Kaydet'),
+                ),
             ],
-            if (append && _error != null) ...[
-              const SizedBox(height: 16),
-              Text(_error!, style: const TextStyle(color: Colors.red)),
-            ],
-            const SizedBox(height: 32),
-            if (_saving)
-              Column(
-                children: [
-                  const CircularProgressIndicator(),
-                  const SizedBox(height: 12),
-                  Text(_progress.isEmpty ? 'Kaydediliyor…' : _progress),
-                ],
-              )
-            else
-              FilledButton.icon(
-                onPressed: appendId != null ? () => _append(appendId) : _save,
-                icon: Icon(append ? Icons.playlist_add : Icons.save),
-                label: Text(append ? 'Belgeye ekle' : 'Kaydet'),
-              ),
-          ],
+          ),
         ),
       ),
-    ),
     );
   }
 }

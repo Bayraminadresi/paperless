@@ -49,55 +49,32 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           TourPageData(
             panel: cs.primaryContainer,
             art: const _WelcomeArt(),
-            title: "Paperless'a hoş geldin",
-            text:
-                'Kâğıt belgelerini telefonunla tara, düzenle, PDF yap. '
-                'İnternet gerekmez; her şey bu cihazda kalır.',
+            title: 'Kâğıtların artık cebinde',
           ),
           TourPageData(
             panel: cs.secondaryContainer,
             art: const _AutoArt(),
-            title: 'Kendiliğinden çeker',
-            text:
-                'Otomatik modda kamerayı belgeye tut: kenarları bulur, sabit '
-                'kalınca çeker ve kırpar. Ortada kâğıt yoksa çekmez. Galeriden '
-                'birden çok fotoğrafı da bir seferde alabilirsin.',
+            title: 'Sen tut, o çeksin',
           ),
           TourPageData(
             panel: cs.tertiaryContainer,
             art: const _BookArt(),
-            title: 'Açık kitabı sayfa sayfa tara',
-            text:
-                'Sürekli modda kitabı aç: ortadaki kıvrımdan ikiye ayırır, '
-                'önce sol sonra sağ sayfayı ekler. Sayfayı çevirince devam '
-                'eder, aynı sayfayı iki kez almaz. Bitince "Bitir"e bas.',
+            title: 'Kitabı aç, sayfaları çevirmen yeter',
           ),
           TourPageData(
             panel: cs.primaryContainer,
             art: const _EditArt(),
-            title: 'Bir sayfayı düzenle, hepsine uygula',
-            text:
-                'Sayfalar listesinden bir sayfayı aç: kırp, döndür, filtre, '
-                'gölge kaldırma, filigran. ‹ › ile sıradakine geç; filtreyi '
-                'tek dokunuşla tüm sayfalara uygula.',
+            title: 'Birini güzelleştir, hepsine yansısın',
           ),
           TourPageData(
             panel: cs.secondaryContainer,
             art: const _SignArt(),
-            title: 'İmzala, kimliği tek sayfada',
-            text:
-                "İmzanı Ayarlar'daki İmzalarım'a bir kez çiz, belgede istediğin "
-                'yere koy. Kimlik modu kartın ön ve arka yüzünü tek A4 '
-                'sayfada birleştirir.',
+            title: 'İmzan da kimliğin de hep yanında',
           ),
           TourPageData(
             panel: cs.tertiaryContainer,
             art: const _SearchArt(),
-            title: 'Aranabilir PDF',
-            text:
-                '"Metni tanı" açıkken kaydedilen PDF\'in içinde arama yapılır. '
-                'OCR ile metni seçip kopyala; belgeleri klasörlere ayır, PDF '
-                'ya da JPG olarak paylaş.',
+            title: "Aradığını PDF'in içinde bul",
           ),
           TourPageData(
             panel: cs.primaryContainer,
@@ -107,13 +84,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 (Icons.wifi_off, 'İnternet yok'),
                 (Icons.person_off_outlined, 'Hesap yok'),
                 (Icons.block, 'Reklam yok'),
-                (Icons.phone_android, 'Cihazında kalır'),
+                (Icons.phone_android, 'Sende kalır'),
               ],
             ),
-            title: 'Belgelerin sende kalır',
-            text:
-                'Taramalar hiçbir sunucuya gönderilmez. Metin tanıma da '
-                'telefonun içinde çalışır.',
+            title: 'İnternet kullanmıyoruz, belgelerin sende kalır',
           ),
         ],
       ),
@@ -203,8 +177,8 @@ class _AutoArt extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         TourPhone(
-          width: 120,
-          height: 210,
+          width: 100,
+          height: 196,
           screen: const Color(0xFF4A4F57),
           child: Stack(
             alignment: Alignment.center,
@@ -228,16 +202,16 @@ class _AutoArt extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(width: 14),
+        const SizedBox(width: 10),
         Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: const [
-            TourChip(icon: Icons.crop_free, label: 'Kenarı bulur'),
+            TourChip(icon: Icons.crop_free, label: 'Kenarı kendi bulur'),
             SizedBox(height: 10),
-            TourChip(icon: Icons.camera, label: 'Kendisi çeker'),
+            TourChip(icon: Icons.camera, label: 'Düğmeye gerek yok'),
             SizedBox(height: 10),
-            TourChip(icon: Icons.photo_library, label: 'Galeriden toplu'),
+            TourChip(icon: Icons.photo_library, label: 'Galeriden de olur'),
           ],
         ),
       ],
@@ -260,7 +234,7 @@ class _BookArt extends StatelessWidget {
       child: Stack(
         alignment: Alignment.center,
         children: [
-          const _Paper(width: 86, height: 118, lines: 8, radius: 3),
+          const _Paper(width: 76, height: 100, lines: 7, radius: 3),
           Container(
             width: 30,
             height: 30,
@@ -285,17 +259,18 @@ class _BookArt extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             page('1', _blue),
-            Container(width: 7, height: 132, color: const Color(0xFF2B2E33)),
+            Container(width: 7, height: 114, color: const Color(0xFF2B2E33)),
             page('2', _green),
           ],
         ),
         const SizedBox(height: 14),
-        const Row(
-          mainAxisSize: MainAxisSize.min,
+        const Wrap(
+          alignment: WrapAlignment.center,
+          spacing: 8,
+          runSpacing: 8,
           children: [
-            TourChip(icon: Icons.vertical_split, label: 'Kıvrımdan ayırır'),
-            SizedBox(width: 8),
-            TourChip(icon: Icons.auto_stories, label: 'Çevir, devam'),
+            TourChip(icon: Icons.vertical_split, label: 'Ortadan ikiye ayırır'),
+            TourChip(icon: Icons.auto_stories, label: 'Önce sol, sonra sağ'),
           ],
         ),
       ],
@@ -363,7 +338,7 @@ class _EditArt extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 16),
-        const TourChip(icon: Icons.done_all, label: 'Tüm sayfalara uygula'),
+        const TourChip(icon: Icons.done_all, label: 'Tek dokunuşla hepsine'),
       ],
     );
   }

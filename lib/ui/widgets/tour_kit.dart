@@ -10,13 +10,15 @@ class TourPageData {
   final Color panel;
   final Widget art;
   final String title;
+
+  /// Boşsa yalnız başlık gösterilir.
   final String text;
   final Widget? extra;
   const TourPageData({
     required this.panel,
     required this.art,
     required this.title,
-    required this.text,
+    this.text = '',
     this.extra,
   });
 }
@@ -148,14 +150,16 @@ class _TourScaffoldState extends State<TourScaffold> {
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(height: 10),
-        Text(
-          p.text,
-          style: theme.textTheme.bodyLarge?.copyWith(
-            color: scheme.onSurfaceVariant,
-            height: 1.45,
+        if (p.text.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            p.text,
+            style: theme.textTheme.bodyLarge?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.45,
+            ),
           ),
-        ),
+        ],
         if (p.extra != null) ...[const SizedBox(height: 16), p.extra!],
       ],
     );
@@ -194,7 +198,9 @@ class _TourScaffoldState extends State<TourScaffold> {
           );
         }
         // The drawing takes what is left after the text, but never less than a third of the page.
-        final textHeight = p.extra == null ? 190.0 : 250.0;
+        final textHeight = p.text.isEmpty
+            ? 110.0
+            : (p.extra == null ? 190.0 : 250.0);
         final artHeight = math.max(
           c.maxHeight * 0.34,
           c.maxHeight - textHeight - 24,

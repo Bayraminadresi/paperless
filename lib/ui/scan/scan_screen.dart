@@ -281,7 +281,9 @@ class _ScanScreenState extends State<ScanScreen>
         image.height,
         plane.bytesPerRow,
       );
-      if (!mounted || !_streaming) return;
+      // Bu sırada sürekli moda geçildiyse tek kâğıt çerçevesi çizilmez:
+      // kitabın iki çerçevesinin yanında üçüncü olarak kalırdı.
+      if (!mounted || !_streaming || _bookActive) return;
       final screenQuad = quad == null ? null : _toScreen(quad);
       final shown = _smoother.update(screenQuad);
       // Çekim yalnız gerçek algılamaya bakar (tutulan çerçeveye değil).
@@ -315,6 +317,7 @@ class _ScanScreenState extends State<ScanScreen>
       shoot = hint == ScanHint.capture && now >= _cooldownUntilMs;
       setState(() {
         _hint = hint;
+        _quad = null;
         _showBookPages(frame.pages);
       });
     } catch (_) {
@@ -1166,7 +1169,8 @@ class _ScanScreenState extends State<ScanScreen>
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    for (final (i, quad) in [?_quad, ..._bookQuads].indexed)
+                    for (final (i, quad)
+                        in (_bookActive ? _bookQuads : [?_quad]).indexed)
                       TweenAnimationBuilder<List<Offset>>(
                         key: ValueKey(i),
                         tween: _QuadTween(quad),

@@ -42,6 +42,44 @@ class DocumentFiles {
     );
   }
 
+  static bool _backfilling = false;
+
+  /// Metni hiç tanınmamış belgeleri (OCR'ın kapatılabildiği eski sürümlerden)
+  /// arka planda birer birer tanır: ana ekrandaki arama içeriklerini de
+  /// bulsun. PDF'e metin katmanı da yazılır. Belge bu arada değiştirildiyse
+  /// sonucu yazılmaz; bir sonraki açılışta yeniden denenir.
+  static Future<void> backfillText() async {
+    if (_backfilling) return;
+    _backfilling = true;
+    try {
+      final scans = await Services.repo.listScans();
+      for (final scan in scans.where((s) => s.ocrText == null)) {
+        final paths = [
+          for (final page in await Services.repo.getPages(scan.id))
+            page.imagePath,
+        ];
+        if (paths.isEmpty || !paths.every((f) => File(f).existsSync())) {
+          continue;
+        }
+        try {
+          final pages = await Services.ocr.recognizePages(paths);
+          final fresh = await Services.repo.getScan(scan.id);
+          if (fresh == null || fresh.updatedAt != scan.updatedAt) continue;
+          if (scan.format == 'PDF') await _writePdf(scan.id, paths, pages);
+          await Services.repo.setOcrText(
+            scan.id,
+            pages.map((e) => e.text).join('\n\n').trim(),
+            ifUpdatedAt: scan.updatedAt,
+          );
+        } catch (_) {
+          // tanınamayan belge sonraki açılışta yeniden denenir
+        }
+      }
+    } finally {
+      _backfilling = false;
+    }
+  }
+
   /// Metni tanınmış ama PDF'i eski sürümden kalma (yalnız görüntü) mü?
   static Future<bool> needsTextLayer(ScanRec scan) async {
     if (scan.format != 'PDF' || (scan.ocrText ?? '').trim().isEmpty) {

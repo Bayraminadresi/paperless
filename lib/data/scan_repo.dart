@@ -30,19 +30,33 @@ class ScanRepo {
       where.write(' AND folderId = ?');
       args.add(folderId);
     }
-    if (query.isNotEmpty) {
-      where.write(' AND (title LIKE ? OR ocrText LIKE ?)');
-      args.add('%$query%');
-      args.add('%$query%');
-    }
     final rows = await db.query(
       'scans',
       where: where.toString(),
       whereArgs: args,
       orderBy: 'createdAt DESC',
     );
-    return rows.map(ScanRec.fromMap).toList();
+    final scans = rows.map(ScanRec.fromMap).toList();
+    final q = searchKey(query);
+    if (q.isEmpty) return scans;
+    // SQLite'ın LIKE'ı yalnız ASCII harflerde büyük/küçük ayırmaz; Türkçe
+    // harfler (İ/i, I/ı, Ş, Ç, Ö, Ü, Ğ) ve satır sonları burada eşlenir.
+    return [
+      for (final s in scans)
+        if (searchKey(s.title).contains(q) ||
+            searchKey(s.ocrText ?? '').contains(q))
+          s,
+    ];
   }
+
+  /// Aramada karşılaştırılan biçim: Türkçe küçük harf, boşluklar tek.
+  static String searchKey(String text) => text
+      .replaceAll('I', 'ı')
+      .replaceAll('İ', 'i')
+      .toLowerCase()
+      .replaceAll('i̇', 'i')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 
   Future<ScanRec?> getScan(String id) async {
     final db = await _db;
@@ -149,17 +163,20 @@ class ScanRepo {
     changes.value++;
   }
 
-  Future<void> setOcrText(String scanId, String text) async {
+  /// [ifUpdatedAt] verilirse belge o andan beri değişmediyse yazar ve
+  /// değişiklik tarihine dokunmaz (arka planda sonradan tanınan metin).
+  Future<void> setOcrText(String scanId, String text, {int? ifUpdatedAt}) async {
     final db = await _db;
-    await db.update(
+    final n = await db.update(
       'scans',
       {
         'ocrText': text,
-        'updatedAt': _now(),
+        if (ifUpdatedAt == null) 'updatedAt': _now(),
       },
-      where: 'id = ?',
-      whereArgs: [scanId],
+      where: ifUpdatedAt == null ? 'id = ?' : 'id = ? AND updatedAt = ?',
+      whereArgs: [scanId, ?ifUpdatedAt],
     );
+    if (n == 0) return;
     changes.value++;
   }
 

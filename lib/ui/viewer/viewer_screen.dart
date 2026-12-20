@@ -157,7 +157,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
         scanId: scan.id,
         format: scan.format,
         pagePaths: paths,
-        recognize: scan.ocrText != null,
+        recognize: true,
       );
       await Services.repo.replacePages(scan.id, paths, ocrText: ocr.text);
       PaintingBinding.instance.imageCache.clear();

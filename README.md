@@ -15,7 +15,7 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 - PDF veya JPG olarak kaydetme, paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
 - Klasörler, arama ve belge modları (Belge, Kartvizit, Beyaz Tahta, Fiş)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
-- OCR (isteğe bağlı): belgedeki metni cihazda tanıma; önizlemede metin kutularını seçip kopyalama
+- OCR her belgede: metin cihazda tanınır, ana ekrandaki arama belgelerin içeriğinde de arar (Türkçe harflere duyarlı); eski sürümlerde metinsiz kaydedilen belgeler açılışta arka planda tanınır. Önizlemede metin kutularını seçip kopyalama
 - İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle
 - Kimlik kartı modu: ön ve arka yüz tek A4 sayfaya gerçek boyutta yan yana
 - İlk açılışta çizimli tanıtım (7 sayfa; Ayarlar → Tanıtımı tekrar göster)

@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:paperless/data/document_files.dart';
 import 'package:paperless/services.dart';
 import 'package:paperless/ui/home_shell.dart';
 import 'package:paperless/ui/onboarding/onboarding_screen.dart';
@@ -88,6 +89,13 @@ class _OnboardingGate extends StatefulWidget {
 class _OnboardingGateState extends State<_OnboardingGate> {
   final Future<String> _done =
       Services.settings.get('onboarding_done', 'false');
+
+  @override
+  void initState() {
+    super.initState();
+    // Açılışı yavaşlatmasın: metni olmayan eski belgeler biraz sonra tanınır.
+    Future.delayed(const Duration(seconds: 5), DocumentFiles.backfillText);
+  }
 
   @override
   Widget build(BuildContext context) {
