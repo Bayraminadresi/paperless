@@ -160,14 +160,15 @@ class ScanRepo {
 
   /// [ifUpdatedAt] verilirse belge o andan beri değişmediyse yazar ve
   /// değişiklik tarihine dokunmaz (arka planda sonradan tanınan metin).
-  Future<void> setOcrText(String scanId, String text, {int? ifUpdatedAt}) async {
+  Future<void> setOcrText(
+    String scanId,
+    String text, {
+    int? ifUpdatedAt,
+  }) async {
     final db = await _db;
     final n = await db.update(
       'scans',
-      {
-        'ocrText': text,
-        if (ifUpdatedAt == null) 'updatedAt': _now(),
-      },
+      {'ocrText': text, if (ifUpdatedAt == null) 'updatedAt': _now()},
       where: ifUpdatedAt == null ? 'id = ?' : 'id = ? AND updatedAt = ?',
       whereArgs: [scanId, ?ifUpdatedAt],
     );
@@ -189,14 +190,61 @@ class ScanRepo {
     return folder.id;
   }
 
+  Future<void> renameFolder(String id, String name) async {
+    final db = await _db;
+    await db.update(
+      'folders',
+      {'name': name, 'updatedAt': _now()},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    changes.value++;
+  }
+
+  /// Klasörü siler; içindeki belgeler silinmez, klasörsüz kalır.
+  Future<void> deleteFolder(String id) async {
+    final db = await _db;
+    await db.transaction((txn) async {
+      await txn.update(
+        'scans',
+        {'folderId': null},
+        where: 'folderId = ?',
+        whereArgs: [id],
+      );
+      await txn.delete('folders', where: 'id = ?', whereArgs: [id]);
+    });
+    changes.value++;
+  }
+
+  /// Klasördeki (silinmemiş) belge sayısı.
+  Future<int> countInFolder(String id) async {
+    final db = await _db;
+    final rows = await db.rawQuery(
+      'SELECT COUNT(*) AS n FROM scans WHERE folderId = ? AND deletedAt IS NULL',
+      [id],
+    );
+    return (rows.first['n'] as int?) ?? 0;
+  }
+
+  /// Belgeleri [folderId] klasörüne taşır (null: klasörsüz). Değişiklik
+  /// tarihine dokunmaz: arka planda metin tanıma belgeyi değişmiş saymasın.
+  Future<void> moveScans(List<String> ids, String? folderId) async {
+    if (ids.isEmpty) return;
+    final db = await _db;
+    await db.update(
+      'scans',
+      {'folderId': folderId},
+      where: 'id IN (${List.filled(ids.length, '?').join(',')})',
+      whereArgs: ids,
+    );
+    changes.value++;
+  }
+
   Future<void> renameScan(String id, String title) async {
     final db = await _db;
     await db.update(
       'scans',
-      {
-        'title': title,
-        'updatedAt': _now(),
-      },
+      {'title': title, 'updatedAt': _now()},
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -208,10 +256,7 @@ class ScanRepo {
     final now = _now();
     await db.update(
       'scans',
-      {
-        'deletedAt': now,
-        'updatedAt': now,
-      },
+      {'deletedAt': now, 'updatedAt': now},
       where: 'id = ?',
       whereArgs: [id],
     );

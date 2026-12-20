@@ -5,6 +5,7 @@ import 'package:paperless/services.dart';
 import 'package:paperless/ui/scan/scan_screen.dart';
 import 'package:paperless/ui/viewer/viewer_screen.dart';
 import 'package:paperless/ui/widgets/confirm_dialog.dart';
+import 'package:paperless/ui/widgets/folder_picker.dart';
 import 'package:paperless/ui/widgets/new_folder_dialog.dart';
 import 'package:paperless/ui/widgets/rename_dialog.dart';
 
@@ -113,6 +114,107 @@ class _LibraryScreenState extends State<LibraryScreen> {
     });
   }
 
+  /// Belgeleri seçilen klasöre taşır; birden çoksa seçim modu kapanır.
+  Future<void> _move(List<ScanRec> scans) async {
+    if (scans.isEmpty) return;
+    final folders = {for (final s in scans) s.folderId};
+    final picked = await showFolderPicker(
+      context,
+      // Farklı klasörlerdeki belgelerde hiçbiri işaretli gelmez.
+      current: folders.length == 1 ? folders.first : '__mixed__',
+      count: scans.length,
+    );
+    if (picked == null) return;
+    await Services.repo.moveScans([
+      for (final s in scans) s.id,
+    ], picked.folderId);
+    if (!mounted) return;
+    setState(() {
+      _selected.clear();
+      _selecting = false;
+    });
+    final name = picked.folderId == null
+        ? 'Klasörsüz'
+        : (await Services.repo.listFolders())
+              .where((f) => f.id == picked.folderId)
+              .firstOrNull
+              ?.name;
+    if (!mounted || name == null) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            picked.folderId == null
+                ? '${scans.length} belge klasörden çıkarıldı'
+                : '${scans.length} belge "$name" klasörüne taşındı',
+          ),
+        ),
+      );
+  }
+
+  /// Klasörün menüsü: yeniden adlandır ya da sil.
+  Future<void> _folderActions(FolderRec folder) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+              child: Text(
+                folder.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(c).textTheme.titleMedium,
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.drive_file_rename_outline),
+              title: const Text('Yeniden adlandır'),
+              onTap: () => Navigator.pop(c, 'rename'),
+            ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline,
+                color: Theme.of(c).colorScheme.error,
+              ),
+              title: const Text('Klasörü sil'),
+              subtitle: const Text('İçindeki belgeler silinmez'),
+              onTap: () => Navigator.pop(c, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'rename') {
+      final name = await showRenameDialog(
+        context,
+        folder.name,
+        label: 'Klasör adı',
+      );
+      if (name == null || name == folder.name) return;
+      await Services.repo.renameFolder(folder.id, name);
+    } else if (action == 'delete') {
+      final n = await Services.repo.countInFolder(folder.id);
+      if (!mounted) return;
+      final ok = await showConfirmDialog(
+        context,
+        n == 0
+            ? '"${folder.name}" klasörü silinsin mi?'
+            : '"${folder.name}" klasörü silinsin mi? İçindeki $n belge '
+                  'silinmez, Tümü\'nde kalır.',
+      );
+      if (!ok) return;
+      await Services.repo.deleteFolder(folder.id);
+      if (mounted && folderId == folder.id) setState(() => folderId = null);
+    }
+  }
+
   Future<void> _newFolder() async {
     final name = await showNewFolderDialog(context);
     if (name == null) return;
@@ -205,6 +307,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
         ],
       ),
     );
+  }
+
+  Future<(List<ScanRec>, List<FolderRec>)> _loadLists() async {
+    final repo = Services.repo;
+    final folders = await repo.listFolders();
+    // Seçili klasör silindiyse bütün belgeler gösterilir.
+    final id = folders.any((f) => f.id == folderId) ? folderId : null;
+    return (await repo.listScans(query: query, folderId: id), folders);
   }
 
   void _toggleSelect(ScanRec scan) {
@@ -359,11 +469,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
           for (final f in folders)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-              child: FilterChip(
-                label: Text(f.name),
-                shape: const StadiumBorder(),
-                selected: folderId == f.id,
-                onSelected: (_) => setState(() => folderId = f.id),
+              // Basılı tutunca klasörün menüsü açılır.
+              child: GestureDetector(
+                onLongPress: () => _folderActions(f),
+                child: FilterChip(
+                  label: Text(f.name),
+                  shape: const StadiumBorder(),
+                  selected: folderId == f.id,
+                  onSelected: (_) => setState(() => folderId = f.id),
+                ),
               ),
             ),
           Padding(
@@ -380,16 +494,33 @@ class _LibraryScreenState extends State<LibraryScreen> {
     );
   }
 
-  Widget _sectionHeader(ColorScheme cs, TextTheme tt, int count) {
+  Widget _sectionHeader(
+    ColorScheme cs,
+    TextTheme tt,
+    int count,
+    FolderRec? folder,
+  ) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 16, 16, 12),
       child: Row(
         children: [
-          Text(
-            'Son Taramalar',
-            style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          Flexible(
+            child: Text(
+              folder?.name ?? 'Son Taramalar',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tt.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
-          const SizedBox(width: 8),
+          if (folder != null)
+            IconButton(
+              tooltip: 'Klasör seçenekleri',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _folderActions(folder),
+              icon: Icon(Icons.more_horiz, color: cs.onSurfaceVariant),
+            )
+          else
+            const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             decoration: BoxDecoration(
@@ -405,6 +536,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           const Spacer(),
+          const SizedBox(width: 8),
           TextButton.icon(
             onPressed: count == 0 && !_selecting ? null : _toggleSelecting,
             icon: Icon(_selecting ? Icons.close : Icons.checklist, size: 18),
@@ -519,6 +651,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                     icon: Icon(Icons.more_vert, size: 20, color: cs.outline),
                     onSelected: (value) {
                       if (value == 'rename') _rename(scan);
+                      if (value == 'move') _move([scan]);
                       if (value == 'delete') _delete(scan);
                     },
                     itemBuilder: (_) => const [
@@ -526,6 +659,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                         value: 'rename',
                         child: Text('Yeniden adlandır'),
                       ),
+                      PopupMenuItem(value: 'move', child: Text('Klasöre taşı')),
                       PopupMenuItem(value: 'delete', child: Text('Sil')),
                     ],
                   ),
@@ -565,26 +699,63 @@ class _LibraryScreenState extends State<LibraryScreen> {
     final count = _selected.length;
     final bg = deleting ? cs.error : cs.primaryContainer;
     final fg = deleting ? cs.onError : cs.onPrimaryContainer;
+    final selectedScans = [
+      for (final s in scans)
+        if (_selected.contains(s.id)) s,
+    ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-      child: SizedBox(
-        height: 56,
-        width: double.infinity,
-        child: FilledButton.icon(
-          style: FilledButton.styleFrom(
-            backgroundColor: bg,
-            foregroundColor: fg,
-            shape: const StadiumBorder(),
-            textStyle: tt.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-          ),
-          onPressed: deleting
-              ? (count == 0 ? null : () => _deleteSelected(scans))
-              : _openScan,
-          icon: Icon(deleting ? Icons.delete : Icons.photo_camera, size: 24),
-          label: Text(
-            deleting ? 'Seçilenleri sil ($count)' : 'Yeni belge tara',
-          ),
+      child: Row(
+        children: [
+          if (deleting) ...[
+            SizedBox(
+              height: 56,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  shape: const StadiumBorder(),
+                  textStyle: tt.labelLarge?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                onPressed: selectedScans.isEmpty
+                    ? null
+                    : () => _move(selectedScans),
+                icon: const Icon(Icons.drive_file_move_outline, size: 22),
+                label: const Text('Taşı'),
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(child: _mainButton(cs, tt, scans, bg, fg, deleting, count)),
+        ],
+      ),
+    );
+  }
+
+  Widget _mainButton(
+    ColorScheme cs,
+    TextTheme tt,
+    List<ScanRec> scans,
+    Color bg,
+    Color fg,
+    bool deleting,
+    int count,
+  ) {
+    return SizedBox(
+      height: 56,
+      width: double.infinity,
+      child: FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: bg,
+          foregroundColor: fg,
+          shape: const StadiumBorder(),
+          textStyle: tt.labelLarge?.copyWith(fontWeight: FontWeight.w600),
         ),
+        onPressed: deleting
+            ? (count == 0 ? null : () => _deleteSelected(scans))
+            : _openScan,
+        icon: Icon(deleting ? Icons.delete : Icons.photo_camera, size: 24),
+        label: Text(deleting ? 'Sil ($count)' : 'Yeni belge tara'),
       ),
     );
   }
@@ -604,21 +775,20 @@ class _LibraryScreenState extends State<LibraryScreen> {
               child: ValueListenableBuilder<int>(
                 valueListenable: repo.changes,
                 builder: (context, _, _) {
-                  return FutureBuilder<List<ScanRec>>(
-                    future: repo.listScans(query: query, folderId: folderId),
+                  return FutureBuilder<(List<ScanRec>, List<FolderRec>)>(
+                    future: _loadLists(),
                     builder: (context, snapshot) {
-                      final scans = snapshot.data ?? const <ScanRec>[];
+                      final scans = snapshot.data?.$1 ?? const <ScanRec>[];
+                      final folders = snapshot.data?.$2 ?? const <FolderRec>[];
+                      final folder = folders
+                          .where((f) => f.id == folderId)
+                          .firstOrNull;
                       return ListView(
                         padding: const EdgeInsets.only(bottom: 24),
                         children: [
                           _workspaceRow(cs, tt),
-                          FutureBuilder<List<FolderRec>>(
-                            future: repo.listFolders(),
-                            builder: (context, folderSnap) => _folderChips(
-                              folderSnap.data ?? const <FolderRec>[],
-                            ),
-                          ),
-                          _sectionHeader(cs, tt, scans.length),
+                          _folderChips(folders),
+                          _sectionHeader(cs, tt, scans.length, folder),
                           if (!snapshot.hasData)
                             const Padding(
                               padding: EdgeInsets.all(32),

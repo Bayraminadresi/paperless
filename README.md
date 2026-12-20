@@ -13,7 +13,7 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 - Belge kenarı algılama ve perspektif düzeltme (OpenCV)
 - Düzenleme araçları (filtre, gölge kaldırma, filigran, çizim), sayfa döndürme ve çok sayfalı belge oluşturma; sayfalar listeden tek tek düzenlenir (önceki/sonraki sayfa), sıraları basılı tutup sürükleyerek değiştirilir, filtre ya da filigran tek dokunuşla tüm sayfalara uygulanır
 - PDF veya JPG olarak kaydetme (çok sayfalı belgede PDF seçili gelir), paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
-- Klasörler, arama ve belge modları (Belge, Kimlik Kartı)
+- Klasörler (klasörü basılı tut ya da seçiliyken ⋯: yeniden adlandır, sil — belgeler silinmez; belgeyi menüden ya da çoklu seçimle klasöre taşı), arama ve belge modları (Belge, Kimlik Kartı)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
 - OCR her belgede: metin cihazda tanınır, ana ekrandaki arama belgelerin içeriğinde de arar (Türkçe harflere duyarlı); sonuçta kelimenin geçtiği cümle ve sayfa görünür, belge bütün sayfaları alt alta gösterilerek açılır, kelime sayfalarda sarıyla işaretlenir; alttaki çubukla (ör. 2 / 8) eşleşmeler arasında gezilir; eski sürümlerde metinsiz kaydedilen belgeler açılışta arka planda tanınır. Önizlemede metin kutularını seçip kopyalama
 - İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle

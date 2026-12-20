@@ -1,17 +1,23 @@
 import 'package:material_ui/material_ui.dart';
 
 /// Asks for a new title. Returns the trimmed title, or null if cancelled.
-Future<String?> showRenameDialog(BuildContext context, String current) {
+/// [label] alanın adı ("Belge adı", "Klasör adı").
+Future<String?> showRenameDialog(
+  BuildContext context,
+  String current, {
+  String label = 'Belge adı',
+}) {
   return showDialog<String>(
     context: context,
-    builder: (_) => _RenameDialog(current: current),
+    builder: (_) => _RenameDialog(current: current, label: label),
   );
 }
 
 class _RenameDialog extends StatefulWidget {
-  const _RenameDialog({required this.current});
+  const _RenameDialog({required this.current, required this.label});
 
   final String current;
+  final String label;
 
   @override
   State<_RenameDialog> createState() => _RenameDialogState();
@@ -49,10 +55,7 @@ class _RenameDialogState extends State<_RenameDialog> {
       content: TextField(
         controller: _controller,
         autofocus: true,
-        decoration: InputDecoration(
-          labelText: 'Belge adı',
-          errorText: _error,
-        ),
+        decoration: InputDecoration(labelText: widget.label, errorText: _error),
         onSubmitted: (_) => _submit(),
       ),
       actions: [
@@ -60,10 +63,7 @@ class _RenameDialogState extends State<_RenameDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('İptal'),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('Kaydet'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('Kaydet')),
       ],
     );
   }
