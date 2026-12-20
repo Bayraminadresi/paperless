@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/services.dart';
@@ -84,7 +85,7 @@ class _ScanScreenState extends State<ScanScreen>
   // Kitapta önce sol, sonra sağ sayfa sırayla gösterilir.
   late final AnimationController _fly = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: const Duration(milliseconds: 1400),
   )..addStatusListener(_onFlyStatus);
   final List<PageDraft> _flyQueue = [];
   PageDraft? _flying;
@@ -207,8 +208,18 @@ class _ScanScreenState extends State<ScanScreen>
       _stopStream();
       _turnTorchOff(); // sürekli taramada çekim flaşı kapatmaz
     } else if (status == AnimationStatus.dismissed) {
+      _dropUncropped();
       _trimIdPages();
       _startStream();
+    }
+  }
+
+  /// Çekilip kırpma ekranından kırpılmadan geri dönülen sayfa belgeye
+  /// girmez. Eskiden kalıyordu: sayfa sayacı artıyor, belge modu seçimi de
+  /// (sayfa varken değişmez) kilitleniyordu.
+  void _dropUncropped() {
+    for (var i = _session.pages.length - 1; i >= 0; i--) {
+      if (_session.pages[i].croppedPath == null) _session.removeAt(i);
     }
   }
 
@@ -633,7 +644,9 @@ class _ScanScreenState extends State<ScanScreen>
     _flyNext();
   }
 
-  /// Uçan sayfa: ortada belirir, bekler, şeritteki yerine küçülerek iner.
+  /// Uçan sayfa: kitapta bulunduğu yerden (sol ya da sağ sayfa) ortaya
+  /// büyüyerek gelir, bekler, şeritteki yerine küçülerek iner. Böylece hangi
+  /// sayfanın alındığı görülür.
   Widget _buildFlying(BoxConstraints box, TextTheme tt) {
     final page = _flying;
     if (page == null) return const SizedBox.shrink();
@@ -642,6 +655,19 @@ class _ScanScreenState extends State<ScanScreen>
     final w = box.maxWidth, h = box.maxHeight;
     final bigH = h * 0.72, bigW = bigH / 1.414;
     final big = Rect.fromLTWH((w - bigW) / 2, (h - bigH) / 2 - 20, bigW, bigH);
+    // Fotoğraftaki köşeler dik görüntüye göre 0–1; önizleme de dik.
+    final c = page.corners;
+    final from = c == null || c.length != 4
+        ? null
+        : Rect.fromLTRB(
+            c.map((o) => o.dx).reduce(math.min) * w,
+            c.map((o) => o.dy).reduce(math.min) * h,
+            c.map((o) => o.dx).reduce(math.max) * w,
+            c.map((o) => o.dy).reduce(math.max) * h,
+          );
+    final side = from == null || (from.width > w * 0.7)
+        ? ''
+        : (from.center.dx < w / 2 ? ' · sol' : ' · sağ');
     final offset = _strip.hasClients ? _strip.offset : 0.0;
     final slotX = (8 + index * 56 - offset).clamp(8.0, w - 56);
     final slot = Rect.fromLTWH(slotX, h - 72, 48, 64);
@@ -649,19 +675,22 @@ class _ScanScreenState extends State<ScanScreen>
       animation: _fly,
       builder: (context, _) {
         final t = _fly.value;
-        final appear = Curves.easeOutBack.transform((t / 0.18).clamp(0, 1));
+        final appear = Curves.easeOutCubic.transform((t / 0.3).clamp(0, 1));
         final move = Curves.easeInCubic.transform(
-          ((t - 0.55) / 0.45).clamp(0, 1),
+          ((t - 0.6) / 0.4).clamp(0, 1),
         );
-        final rect = Rect.lerp(
-          Rect.fromCenter(
-            center: big.center,
-            width: big.width * (0.8 + 0.2 * appear),
-            height: big.height * (0.8 + 0.2 * appear),
-          ),
-          slot,
-          move,
-        )!;
+        final start = from == null
+            ? Rect.lerp(
+                Rect.fromCenter(
+                  center: big.center,
+                  width: big.width * 0.8,
+                  height: big.height * 0.8,
+                ),
+                big,
+                appear,
+              )!
+            : Rect.lerp(from, big, appear)!;
+        final rect = Rect.lerp(start, slot, move)!;
         return Positioned.fromRect(
           rect: rect,
           child: Opacity(
@@ -696,7 +725,7 @@ class _ScanScreenState extends State<ScanScreen>
                             color: const Color(0x99000000),
                             padding: const EdgeInsets.symmetric(vertical: 6),
                             child: Text(
-                              'Sayfa ${index + 1}',
+                              'Sayfa ${index + 1}$side',
                               textAlign: TextAlign.center,
                               style: tt.titleSmall?.copyWith(
                                 color: const Color(0xFFFFFFFF),
@@ -1030,16 +1059,16 @@ class _ScanScreenState extends State<ScanScreen>
   }
 
   String get _hintText {
-    if (_busy) return 'Çekiliyor…';
+    if (_busy) return 'Çekiliyor';
     if (_bookActive) {
       switch (_hint) {
         case ScanHint.searching:
           return 'Açık kitabı kadraja al';
         case ScanHint.holdStill || ScanHint.capture:
-          if (_book.retrying) return 'Net çıkmadı, sabit tut…';
+          if (_book.retrying) return 'Bulanık çıktı, tekrar çekiyorum';
           return _bookQuads.length == 2
-              ? 'İki sayfa bulundu, sabit tut…'
-              : 'Tek sayfa görünüyor, sabit tut…';
+              ? 'İki sayfa bulundu, kıpırdatma'
+              : 'Bir sayfa bulundu, kıpırdatma';
         case ScanHint.turnPage:
           return '${_session.pages.length} sayfa tamam, sayfayı çevir';
         case ScanHint.paused || ScanHint.alreadyScanned:
@@ -1049,7 +1078,7 @@ class _ScanScreenState extends State<ScanScreen>
     return switch (_hint) {
       ScanHint.paused => 'Duraklatıldı',
       ScanHint.searching => 'Sayfayı kadraja al',
-      ScanHint.holdStill || ScanHint.capture => 'Sabit tut…',
+      ScanHint.holdStill || ScanHint.capture => 'Belge bulundu, kıpırdatma',
       ScanHint.turnPage =>
         'Sayfa ${_session.pages.length} tamam, sıradakine geç',
       ScanHint.alreadyScanned => 'Bu sayfa zaten eklendi',
@@ -1264,7 +1293,9 @@ class _ScanScreenState extends State<ScanScreen>
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          for (final m in ScanMode.values)
+          // Kartvizit, Beyaz Tahta ve Fiş belgeden farklı bir şey yapmıyordu
+          // (yalnız adın başı değişiyordu); eski belgeler adlarını korur.
+          for (final m in const [ScanMode.document, ScanMode.idCard])
             Padding(
               padding: const EdgeInsets.only(right: 8),
               child: ChoiceChip(

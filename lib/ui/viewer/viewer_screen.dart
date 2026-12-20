@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:paperless/data/document_files.dart';
 import 'package:paperless/data/models.dart';
+import 'package:paperless/data/search_hits.dart';
 import 'package:paperless/scan/cv_service.dart';
 import 'package:paperless/scan/session.dart';
 import 'package:paperless/services.dart';
@@ -39,7 +40,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
   int _index = 0;
   int _bytes = 0;
   bool _rotating = false;
-  late PageController _pageCtl = PageController(initialPage: widget.initialPage);
+  late PageController _pageCtl = PageController(
+    initialPage: widget.initialPage,
+  );
+
+  /// Aranan kelimenin belgedeki yerleri; doluysa arama görünümü açıktır:
+  /// bütün sayfalar alt alta, altta ‹ 2 / 8 › çubuğu.
+  List<SearchHit> _hits = const [];
+  int _hit = 0;
+  bool _searchView = false;
+  final _pageKeys = <int, GlobalKey>{};
 
   @override
   void initState() {
@@ -59,12 +69,205 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final pages = await Services.repo.getPages(widget.scanId);
     final bytes = await _computeBytes(scan, pages);
     if (!mounted) return;
+    final first = _scan == null;
     setState(() {
       _scan = scan;
       _pages = pages;
       _bytes = bytes;
       _loading = false;
+      final q = widget.highlight;
+      if (first && q != null) {
+        _hits = findHits(scan?.ocrText ?? '', q, max: 999);
+        _searchView = _hits.isNotEmpty;
+        final at = _hits.indexWhere((h) => h.page - 1 >= widget.initialPage);
+        _hit = at < 0 ? 0 : at;
+      }
     });
+    if (first && _searchView) _goToHit(_hit);
+  }
+
+  /// [k]. eşleşmenin sayfasına kaydırır; sayfa içinde kelimenin yerine
+  /// [HighlightedPage] kendisi kaydırır.
+  void _goToHit(int k) {
+    if (_hits.isEmpty) return;
+    setState(() {
+      _hit = k % _hits.length;
+      _index = _hits[_hit].page - 1;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _pageKeys[_index]?.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.05,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
+  /// Arama görünümünden normal görünüme, seçili eşleşmenin sayfasında.
+  void _closeSearch() {
+    final old = _pageCtl;
+    setState(() {
+      _searchView = false;
+      _pageCtl = PageController(initialPage: _index);
+    });
+    old.dispose();
+  }
+
+  /// Seçili eşleşme bu sayfada kaçıncı (0'dan); başka sayfadaysa null.
+  int? _focusOn(int page) {
+    if (!_searchView || _hits.isEmpty) return null;
+    final h = _hits[_hit];
+    if (h.page - 1 != page) return null;
+    var n = 0;
+    for (var i = 0; i < _hit; i++) {
+      if (_hits[i].page == h.page) n++;
+    }
+    return n;
+  }
+
+  Widget _searchList(ColorScheme cs) {
+    final counts = <int, int>{};
+    for (final h in _hits) {
+      counts[h.page - 1] = (counts[h.page - 1] ?? 0) + 1;
+    }
+    // Bütün sayfalar kurulu kalsın (kaydırma hedefleri): tembel liste değil.
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: Column(
+        children: [
+          for (var i = 0; i < _pages.length; i++)
+            Padding(
+              key: _pageKeys.putIfAbsent(i, GlobalKey.new),
+              padding: const EdgeInsets.only(bottom: 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 6),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Sayfa ${i + 1}',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        if (counts[i] != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 1,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFE082),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${counts[i]} kez',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF5D4037),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: i == _index ? cs.primary : cs.outlineVariant,
+                        width: i == _index ? 2 : 1,
+                      ),
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(7),
+                      child: HighlightedPage(
+                        path: _pages[i].imagePath,
+                        query: counts[i] == null ? null : widget.highlight,
+                        focus: _focusOn(i),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _searchBar(ColorScheme cs) {
+    final q = widget.highlight ?? '';
+    return Container(
+      color: cs.surfaceContainer,
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.only(bottom: 8),
+        child: Row(
+          children: [
+            IconButton(
+              tooltip: 'Aramayı kapat',
+              onPressed: _closeSearch,
+              icon: const Icon(Icons.close),
+            ),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '"$q"',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    'Sayfa ${_index + 1} / ${_pages.length}',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+            IconButton.filledTonal(
+              tooltip: 'Önceki',
+              onPressed: _hits.length > 1 ? () => _goToHit(_hit - 1) : null,
+              icon: const Icon(Icons.keyboard_arrow_up),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Text(
+                '${_hit + 1} / ${_hits.length}',
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+            IconButton.filledTonal(
+              tooltip: 'Sonraki',
+              onPressed: _hits.length > 1 ? () => _goToHit(_hit + 1) : null,
+              icon: const Icon(Icons.keyboard_arrow_down),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   /// PDF ise document.pdf, değilse sayfa görsellerinin toplam boyutu.
@@ -134,7 +337,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final index = _index;
     try {
       final dir = await Services.files.sessionDir();
-      final out = '${dir.path}${Platform.pathSeparator}'
+      final out =
+          '${dir.path}${Platform.pathSeparator}'
           'rotated_${DateTime.now().microsecondsSinceEpoch}.jpg';
       await CvService.warp(
         _pages[index].imagePath,
@@ -177,9 +381,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Kaydedilemedi: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Kaydedilemedi: $e')));
       }
     } finally {
       _index = keepIndex;
@@ -254,9 +457,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await SharePlus.instance.share(ShareParams(files: files));
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Paylaşılamadı: $e')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Paylaşılamadı: $e')));
       }
     }
   }
@@ -303,11 +505,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
       body: Column(
         children: [
           _header(cs),
-          Expanded(child: _body(cs)),
+          Expanded(
+            child: _searchView && hasPages ? _searchList(cs) : _body(cs),
+          ),
         ],
       ),
       bottomNavigationBar: _scan == null
           ? null
+          : _searchView
+          ? _searchBar(cs)
           : _bottomBar(cs, enabled: hasPages, isPdf: isPdf),
     );
   }
@@ -395,7 +601,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
                       ),
                       PopupMenuItem(
                         value: 'add',
-                        child: _MenuRow(Icons.add_a_photo_outlined, 'Sayfa ekle'),
+                        child: _MenuRow(
+                          Icons.add_a_photo_outlined,
+                          'Sayfa ekle',
+                        ),
                       ),
                       PopupMenuItem(
                         value: 'text',
@@ -474,7 +683,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Icon(Icons.share, size: 22, color: cs.onPrimaryContainer),
+                        Icon(
+                          Icons.share,
+                          size: 22,
+                          color: cs.onPrimaryContainer,
+                        ),
                         const SizedBox(width: 8),
                         Text(
                           isPdf ? "PDF'i paylaş" : 'Görselleri paylaş',
@@ -577,11 +790,7 @@ class _MenuRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: [
-        Icon(icon, size: 20),
-        const SizedBox(width: 12),
-        Text(label),
-      ],
+      children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
     );
   }
 }
@@ -656,7 +865,9 @@ class _SheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.of(context).viewInsets.bottom,
+      ),
       child: SafeArea(
         minimum: const EdgeInsets.only(bottom: 8),
         child: Padding(
@@ -758,8 +969,9 @@ class _RenameSheet extends StatefulWidget {
 }
 
 class _RenameSheetState extends State<_RenameSheet> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.current);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.current,
+  );
 
   @override
   void dispose() {
@@ -791,8 +1003,10 @@ class _RenameSheetState extends State<_RenameSheet> {
         decoration: InputDecoration(
           filled: true,
           fillColor: cs.surfaceContainerLow,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 24,
+            vertical: 18,
+          ),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(999),
             borderSide: BorderSide.none,
@@ -829,12 +1043,15 @@ class _DeleteSheet extends StatelessWidget {
         isPdf
             ? "PDF cihazından kaldırılır. Bu işlem geri alınamaz."
             : 'Görseller cihazından kaldırılır. Bu işlem geri alınamaz.',
-        style: TextStyle(fontSize: 14, height: 20 / 14, color: cs.onSurfaceVariant),
+        style: TextStyle(
+          fontSize: 14,
+          height: 20 / 14,
+          color: cs.onSurfaceVariant,
+        ),
       ),
     );
   }
 }
-
 
 class _OcrSheet extends StatefulWidget {
   final String scanId;
@@ -906,10 +1123,7 @@ class _OcrSheetState extends State<_OcrSheet> {
       child: SizedBox(
         height: height,
         width: double.infinity,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: _content(),
-        ),
+        child: Padding(padding: const EdgeInsets.all(16), child: _content()),
       ),
     );
   }
@@ -937,10 +1151,7 @@ class _OcrSheetState extends State<_OcrSheet> {
           if (_notFound) const Text('Metin bulunamadı'),
           if (_error != null) Text(_error!),
           if (_notFound || _error != null) const SizedBox(height: 16),
-          ElevatedButton(
-            onPressed: _run,
-            child: const Text('OCR çalıştır'),
-          ),
+          ElevatedButton(onPressed: _run, child: const Text('OCR çalıştır')),
         ],
       ),
     );

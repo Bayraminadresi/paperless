@@ -11,10 +11,19 @@ import 'package:paperless/services.dart';
 /// geçtiği yerler sarı kutuyla işaretlenir. Tanıma sayfa başına bir kez
 /// yapılır ve sonuç saklanır.
 class HighlightedPage extends StatefulWidget {
-  const HighlightedPage({super.key, required this.path, this.query});
+  const HighlightedPage({
+    super.key,
+    required this.path,
+    this.query,
+    this.focus,
+  });
 
   final String path;
   final String? query;
+
+  /// Sayfadaki kaçıncı eşleşme şu an seçili (0'dan); turuncu çizilir ve
+  /// kaydırılan listede görünür yere getirilir.
+  final int? focus;
 
   static final _lines = <String, Future<List<OcrLine>>>{};
 
@@ -25,6 +34,28 @@ class HighlightedPage extends StatefulWidget {
 class _HighlightedPageState extends State<HighlightedPage> {
   Size? _size;
   List<List<Offset>> _boxes = const [];
+  final _focusKey = GlobalKey();
+
+  @override
+  void didUpdateWidget(HighlightedPage old) {
+    super.didUpdateWidget(old);
+    if (old.focus != widget.focus) _reveal();
+  }
+
+  /// Seçili eşleşmeyi ekranın üst üçte birine getirir.
+  void _reveal() {
+    if (widget.focus == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final ctx = _focusKey.currentContext;
+      if (ctx == null || !mounted) return;
+      Scrollable.ensureVisible(
+        ctx,
+        alignment: 0.35,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -82,6 +113,7 @@ class _HighlightedPageState extends State<HighlightedPage> {
       _size = size;
       _boxes = boxes;
     });
+    _reveal();
   }
 
   Future<Size> _imageSize() async {
@@ -107,26 +139,46 @@ class _HighlightedPageState extends State<HighlightedPage> {
 
   @override
   Widget build(BuildContext context) {
-    final image = Image.file(File(widget.path), fit: BoxFit.contain);
+    final image = Image.file(
+      File(widget.path),
+      fit: BoxFit.contain,
+      cacheWidth: 1400,
+    );
     final size = _size;
     if (size == null || _boxes.isEmpty) return image;
+    final focus = widget.focus == null || _boxes.isEmpty
+        ? null
+        : widget.focus!.clamp(0, _boxes.length - 1);
     return AspectRatio(
       aspectRatio: size.width / size.height,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.file(File(widget.path), fit: BoxFit.fill),
-          CustomPaint(painter: _BoxPainter(_boxes)),
-        ],
+      child: LayoutBuilder(
+        builder: (context, c) {
+          final box = focus == null ? null : _boxes[focus];
+          final top = box?.map((o) => o.dy).reduce((a, b) => a < b ? a : b);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              Image.file(File(widget.path), fit: BoxFit.fill, cacheWidth: 1400),
+              CustomPaint(painter: _BoxPainter(_boxes, focus)),
+              if (top != null)
+                Positioned(
+                  left: 0,
+                  top: top * c.maxHeight,
+                  child: SizedBox(key: _focusKey, width: 1, height: 1),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
 class _BoxPainter extends CustomPainter {
-  const _BoxPainter(this.boxes);
+  const _BoxPainter(this.boxes, this.focus);
 
   final List<List<Offset>> boxes;
+  final int? focus;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -135,7 +187,12 @@ class _BoxPainter extends CustomPainter {
       ..color = const Color(0xFFFFA000)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
-    for (final box in boxes) {
+    final focusFill = Paint()..color = const Color(0x88FF9800);
+    final focusEdge = Paint()
+      ..color = const Color(0xFFE65100)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    for (final (i, box) in boxes.indexed) {
       // Kutu biraz büyütülür: harflerin üstü ve altı da içinde kalsın.
       final center = box.reduce((a, b) => a + b) / 4;
       final path = ui.Path()
@@ -146,11 +203,12 @@ class _BoxPainter extends CustomPainter {
               (center.dy + (p.dy - center.dy) * 1.3) * size.height,
             ),
         ], true);
-      canvas.drawPath(path, fill);
-      canvas.drawPath(path, edge);
+      canvas.drawPath(path, i == focus ? focusFill : fill);
+      canvas.drawPath(path, i == focus ? focusEdge : edge);
     }
   }
 
   @override
-  bool shouldRepaint(_BoxPainter old) => old.boxes != boxes;
+  bool shouldRepaint(_BoxPainter old) =>
+      old.boxes != boxes || old.focus != focus;
 }

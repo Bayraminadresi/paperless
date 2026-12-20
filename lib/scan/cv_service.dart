@@ -143,7 +143,14 @@ class CvService {
           var bestTouch = 99;
           for (final (contour, _) in scored.take(5)) {
             final cand = await _quadFromContour(contour, minArea);
-            if (cand == null || !looksLikePaper(pixels, w, h, _order(cand))) {
+            if (cand == null ||
+                !looksLikePaper(
+                  pixels,
+                  w,
+                  h,
+                  _order(cand),
+                  darkerInside: true,
+                )) {
               continue;
             }
             final tc = _borderTouches(cand, w, h);

@@ -8,14 +8,14 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 
 ## Özellikler
 
-- Kamera ile tarama (otomatik / sürekli / manuel çekim, meşale; tarama hep otomatik modda açılır) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak). Otomatik mod ortada kâğıt yoksa çekmez
+- Kamera ile tarama (otomatik / sürekli / manuel çekim, meşale; tarama hep otomatik modda açılır) veya galeriden içe aktarma (birden çok fotoğraf bir seferde, otomatik kırpılarak). Otomatik mod ortada kâğıt yoksa çekmez; açık renkli masada da kâğıdı bulur
 - Sürekli mod (açık kitap): iki sayfayı ortadaki kıvrım çizgisinden ayırır (açık renkli masada da); önce solu sonra sağı ekler, sayfa çevrilince devam eder; aynı sayfayı ikinci kez almaz, bulanık çıkanı yeniden dener. "Bitir" sayfa listesini açar. Tek kâğıt için otomatik mod kullanılır
 - Belge kenarı algılama ve perspektif düzeltme (OpenCV)
 - Düzenleme araçları (filtre, gölge kaldırma, filigran, çizim), sayfa döndürme ve çok sayfalı belge oluşturma; sayfalar listeden tek tek düzenlenir (önceki/sonraki sayfa), sıraları basılı tutup sürükleyerek değiştirilir, filtre ya da filigran tek dokunuşla tüm sayfalara uygulanır
 - PDF veya JPG olarak kaydetme (çok sayfalı belgede PDF seçili gelir), paylaşma; PDF'ler aranabilir (tanınan metin PDF'in içine gömülür)
-- Klasörler, arama ve belge modları (Belge, Kartvizit, Beyaz Tahta, Fiş)
+- Klasörler, arama ve belge modları (Belge, Kimlik Kartı)
 - Belge görüntüleme, kayıtlı belgeye sayfa ekleme
-- OCR her belgede: metin cihazda tanınır, ana ekrandaki arama belgelerin içeriğinde de arar (Türkçe harflere duyarlı); sonuçta kelimenin geçtiği cümle ve sayfa görünür, belge o sayfada açılır ve kelime sayfada sarıyla işaretlenir; eski sürümlerde metinsiz kaydedilen belgeler açılışta arka planda tanınır. Önizlemede metin kutularını seçip kopyalama
+- OCR her belgede: metin cihazda tanınır, ana ekrandaki arama belgelerin içeriğinde de arar (Türkçe harflere duyarlı); sonuçta kelimenin geçtiği cümle ve sayfa görünür, belge bütün sayfaları alt alta gösterilerek açılır, kelime sayfalarda sarıyla işaretlenir; alttaki çubukla (ör. 2 / 8) eşleşmeler arasında gezilir; eski sürümlerde metinsiz kaydedilen belgeler açılışta arka planda tanınır. Önizlemede metin kutularını seçip kopyalama
 - İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle
 - Kimlik kartı modu: ön ve arka yüz tek A4 sayfaya gerçek boyutta yan yana
 - İlk açılışta çizimli tanıtım (7 sayfa; Ayarlar → Tanıtımı tekrar göster)
