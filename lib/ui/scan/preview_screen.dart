@@ -410,6 +410,73 @@ class _PreviewScreenState extends State<PreviewScreen> {
     _markDirty();
   }
 
+  /// Bu sayfanın filtresini (Renk) ya da filigranını öbür bütün sayfalara
+  /// uygular. Sayfaların kendi çizim ve imzaları korunur.
+  Future<void> _applyToAll() async {
+    final watermark = _tool == _Tool.watermark;
+    if (watermark) _wmOn = _wmCtl.text.trim().isNotEmpty;
+    final session = ScanSession.instance;
+    final others = [
+      for (final page in session.pages)
+        if (!identical(page, _page)) page,
+    ];
+    if (others.isEmpty) return;
+    final done = ValueNotifier<int>(0);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final dialog = DialogRoute<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          content: ValueListenableBuilder<int>(
+            valueListenable: done,
+            builder: (_, n, _) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                LinearProgressIndicator(value: n / others.length),
+                const SizedBox(height: 16),
+                Text('Uygulanıyor: $n / ${others.length}'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    navigator.push(dialog);
+    var failed = 0;
+    try {
+      _markDirty();
+      await _flush();
+      final e = _page.edit;
+      for (final page in others) {
+        if (watermark) {
+          page.edit
+            ..watermark = e.watermark
+            ..watermarkOpacity = e.watermarkOpacity;
+        } else {
+          page.edit
+            ..filter = e.filter
+            ..contrast = e.contrast
+            ..removeShadow = e.removeShadow;
+        }
+        if (!await renderPageEdits(page)) failed++;
+        done.value++;
+        session.pageChanged();
+      }
+    } finally {
+      navigator.removeRoute(dialog);
+      done.dispose();
+    }
+    if (!mounted) return;
+    _closeTools();
+    _snack(
+      failed == 0
+          ? '${watermark ? 'Filigran' : 'Filtre'} ${others.length + 1} sayfaya uygulandı'
+          : '$failed sayfaya uygulanamadı',
+    );
+  }
+
   void _primaryAction() {
     switch (_tool) {
       case _Tool.color:
@@ -1061,6 +1128,15 @@ class _PreviewScreenState extends State<PreviewScreen> {
                     ),
                   ),
                 ),
+                if (ScanSession.instance.pages.length > 1 &&
+                    (_tool == _Tool.color || _tool == _Tool.watermark))
+                  TextButton.icon(
+                    onPressed: _applyToAll,
+                    icon: const Icon(Icons.done_all, size: 20),
+                    label: Text(
+                      'Tüm sayfalara uygula (${ScanSession.instance.pages.length})',
+                    ),
+                  ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -1477,6 +1553,48 @@ class _Chip extends StatelessWidget {
 }
 
 /// Alt çubuktaki 56px hap düğme. [primary] ise mavi ve gölgeli.
+/// Sayfanın kayıtlı düzenlemelerini (filtre, filigran, çizim, imza) tam
+/// çözünürlükte işleyip sayfaya yazar. Başarısızsa false döner.
+Future<bool> renderPageEdits(PageDraft page) async {
+  final e = page.edit;
+  final src = page.croppedPath ?? page.rawPath;
+  final hasEdits =
+      e.filter != EditFilter.original ||
+      (e.contrast - 1.0).abs() > 0.001 ||
+      e.removeShadow ||
+      e.watermark.isNotEmpty ||
+      e.strokes.isNotEmpty ||
+      e.signatures.isNotEmpty;
+  if (!hasEdits) {
+    page.editedPath = null;
+    return true;
+  }
+  try {
+    final base = await CvService.applyFilter(
+      src,
+      e.filter,
+      e.contrast,
+      removeShadow: e.removeShadow,
+    );
+    final out = await ImageOps.overlay(
+      base,
+      watermark: e.watermark,
+      watermarkOpacity: e.watermarkOpacity,
+      strokes: e.strokes,
+      signatures: e.signatures,
+    );
+    final dir = await Services.files.sessionDir();
+    final path =
+        '${dir.path}${Platform.pathSeparator}'
+        'edited_${page.id}_${DateTime.now().microsecondsSinceEpoch}.jpg';
+    await File(path).writeAsBytes(out, flush: true);
+    page.editedPath = path;
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 class _BarButton extends StatelessWidget {
   const _BarButton({
     required this.label,
