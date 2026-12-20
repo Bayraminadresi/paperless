@@ -21,6 +21,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _loaded = false;
   bool _clearing = false;
   bool _sharing = false;
+  String? _version;
 
   @override
   void initState() {
@@ -31,9 +32,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _load() async {
     final s = Services.settings;
     final format = await s.get('default_format', 'PDF');
+    String? version;
+    try {
+      version = await ApkService.getVersionName();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _format = format == 'JPG' ? 'JPG' : 'PDF';
+      _version = version;
       _loaded = true;
     });
   }
@@ -263,6 +269,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                   ],
                 ),
+                if (_version != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 32),
+                    child: Text(
+                      'Paperless $_version',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 16 / 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
               ],
             ),
     );
