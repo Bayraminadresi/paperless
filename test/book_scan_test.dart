@@ -13,8 +13,15 @@ const _left = 55, _right = 905, _top = 340, _bottom = 940, _gutter = 480;
 
 /// Açık kitap: üstte koyu ekran ve açık renkli yazı, altta koyu masa.
 /// [pages] = 1 ise yalnız sol sayfa vardır.
-GrayImage _book(int seed, {int dx = 0, int dy = 0, int pages = 2}) {
-  final g = Uint8List(_w * _h)..fillRange(0, _w * _h, 105);
+GrayImage _book(
+  int seed, {
+  int dx = 0,
+  int dy = 0,
+  int pages = 2,
+  int desk = 105,
+  bool fold = false,
+}) {
+  final g = Uint8List(_w * _h)..fillRange(0, _w * _h, desk);
   void fill(int x, int y, int w, int h, int v) {
     for (var r = math.max(0, y); r < math.min(_h, y + h); r++) {
       g.fillRange(r * _w + (x).clamp(0, _w), r * _w + (x + w).clamp(0, _w), v);
@@ -46,6 +53,11 @@ GrayImage _book(int seed, {int dx = 0, int dy = 0, int pages = 2}) {
         x += w + 6;
       }
     }
+  }
+  if (fold && pages == 2) {
+    // Kıvrım: iki sayfanın birleştiği koyu düz çizgi; yanında bir resim.
+    fill(_gutter + dx - 2, _top + dy, 4, _bottom - _top, 60);
+    fill(_gutter + dx - 150, _top + dy + 120, 130, 200, 90);
   }
   return (bytes: g, width: _w, height: _h);
 }
@@ -93,6 +105,15 @@ void main() {
           expect((q[k] - corners[k]).distance, lessThan(0.05));
         }
       }
+    }
+  });
+
+  test('açık renkli masada kıvrım çizgisi sayfaları ayırır', () {
+    for (var seed = 1; seed <= 3; seed++) {
+      final view = BookView.of(_book(seed, desk: 228, fold: true));
+      expect(view.pages, hasLength(2));
+      final split = (view.pages[0].page[1].dx + view.pages[1].page[0].dx) / 2;
+      expect((split - _gutter / _w).abs(), lessThan(0.015));
     }
   });
 

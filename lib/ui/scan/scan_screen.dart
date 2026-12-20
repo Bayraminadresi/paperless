@@ -509,6 +509,7 @@ class _ScanScreenState extends State<ScanScreen>
     final c = _controller;
     if (c == null || _busy || c.value.isTakingPicture) return;
     final live = _book.previous;
+    final livePages = _book.previousPages;
     setState(() => _busy = true);
     final temp = <String>[];
     final made = <PageDraft>[];
@@ -525,7 +526,12 @@ class _ScanScreenState extends State<ScanScreen>
       final incomplete =
           photo.pages.length < _book.expected || !photo.matchesLive;
       if (!manual && incomplete && _book.reject()) return;
-      if (!manual && photo.pages.isEmpty) {
+      // Fotoğrafta sayfalar eksik bulunduysa canlı görüntüde bulunanlar
+      // kullanılır; bütün kare sayfa diye eklenmez.
+      final fromPhoto =
+          photo.pages.isNotEmpty && photo.pages.length >= livePages.length;
+      final pages = fromPhoto ? photo.pages : livePages;
+      if (!manual && pages.isEmpty) {
         _book.skip(live);
         _snack('Sayfalar seçilemedi. Eklemek için çekim düğmesine bas.');
         return;
@@ -545,9 +551,9 @@ class _ScanScreenState extends State<ScanScreen>
       final dir = await Services.files.sessionDir();
       var blurred = false;
       for (final corners
-          in photo.pages.isEmpty
+          in pages.isEmpty
               ? [CvService.fullPage]
-              : [for (final page in photo.pages) page.page]) {
+              : [for (final page in pages) page.page]) {
         final id = const Uuid().v4();
         final draft =
             PageDraft(id: id, rawPath: p.join(dir.path, 'raw_$id.jpg'))
@@ -571,7 +577,11 @@ class _ScanScreenState extends State<ScanScreen>
       }
       kept = true;
       _showLanding(made);
-      _book.captured([for (final d in made) d.id], photo.signatures, live);
+      _book.captured(
+        [for (final d in made) d.id],
+        fromPhoto ? photo.signatures : live,
+        live,
+      );
       _hint = ScanHint.turnPage;
       HapticFeedback.mediumImpact();
       _scrollStripToEnd();

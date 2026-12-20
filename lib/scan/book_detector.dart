@@ -158,14 +158,20 @@ class _BookDetector {
   final int w, h, cw, ch;
   late final Uint8List ink; // açık zeminde koyu ince çizgi: yazı
   late final Uint8List bright; // yerel kâğıt parlaklığı
+  bool _foldFound = false;
+  (double, double)? _foldSpan;
 
   /// Sayfaları yazıdan bulur.
   List<BookPage> run() {
     _findInk();
     final pages = _pages();
     // Doku (halı, kumaş, gürültü) yazı gibi görünebilir; satır satır
-    // dizilmediği için burada elenir.
-    return pages.every((p) => _hasLines(p.text)) ? pages : const [];
+    // dizilmediği için burada elenir. Kıvrım bulunduysa resimli bir sayfa
+    // yeter ki yanındaki sayfada yazı olsun.
+    final ok = _foldFound
+        ? pages.any((p) => _hasLines(p.text))
+        : pages.every((p) => _hasLines(p.text));
+    return ok ? pages : const [];
   }
 
   /// Sayfaların dış sınırı beyaz kâğıda benziyor mu?
@@ -517,7 +523,20 @@ class _BookDetector {
     final text = _textCells();
     final block = _mainBlock(text);
     if (block == null) return const [];
-    final split = _findGutter(block);
+    // Önce ortadaki kıvrım çizgisi (koyu, düz, boydan boya); yoksa iki
+    // sayfa arasındaki yazısız şerit.
+    final fold = _foldLine(block);
+    _foldFound = fold != null;
+    final span = _foldSpan;
+    if (fold != null && span != null) {
+      final (top, bottom) = span;
+      final pad = (bottom - top) * 0.05;
+      for (var i = 0; i < block.length; i++) {
+        final y = (i ~/ cw + 0.5) * _cell;
+        if (y < top - pad || y > bottom + pad) block[i] = 0;
+      }
+    }
+    final split = fold ?? _findGutter(block);
     if (split == null) {
       final page = _fit(block, null, null);
       return page == null ? const [] : [_withMargins(page, null, null)];
@@ -703,6 +722,72 @@ class _BookDetector {
       y0 * _cell.toDouble(),
       (y1 + 1) * _cell.toDouble(),
     );
+  }
+
+  /// İki sayfanın birleştiği kıvrım: her satırda iki yanından belirgin koyu,
+  /// düz bir çizgi. Gerçek kitaplarda en güvenilir ayrımdır.
+  _Line? _foldLine(Uint8List block) {
+    final (x0, x1, y0, y1) = _bounds(block);
+    final bw = x1 - x0, bh = y1 - y0;
+    if (bw < bh * 0.8) return null; // tek sayfa dik durur
+    final mid = (y0 + y1) / 2;
+    final rows = <int>[
+      for (var y = (y0 + bh * 0.05).toInt(); y < y0 + bh * 0.95; y += 2) y,
+    ];
+    if (rows.length < 20) return null;
+    final upright = -_lineTilt(x0, x1, y0, y1);
+    var bestFrac = 0.0, bestDepth = 0.0;
+    _Line? best;
+    for (var s = -4; s <= 4; s++) {
+      final slope = upright + s * 0.0125;
+      for (var c = x0 + bw * 0.3; c < x0 + bw * 0.7; c++) {
+        var hits = 0;
+        final depths = <int>[];
+        for (final y in rows) {
+          final x = (c + slope * (y - mid)).round();
+          if (x < 8 || x >= w - 8) continue;
+          final row = y * w, v = g[row + x];
+          final near = (g[row + x - 4] + g[row + x + 4]) ~/ 2 - v;
+          final far = (g[row + x - 8] + g[row + x + 8]) ~/ 2 - v;
+          if (near > 3 && far > 3) hits++;
+          depths.add(far);
+        }
+        if (depths.isEmpty) continue;
+        final frac = hits / rows.length;
+        depths.sort();
+        final depth = depths[depths.length ~/ 2].toDouble();
+        if (frac > bestFrac + 0.02 ||
+            (frac > bestFrac - 0.02 && depth > bestDepth)) {
+          bestFrac = math.max(bestFrac, frac);
+          bestDepth = depth;
+          best = _Line(c - slope * mid, slope);
+        }
+      }
+    }
+    // Derin kıvrım satırların bir kısmında (resim, kenar dışı) görünmese de
+    // yeter.
+    final found =
+        (bestFrac >= 0.75 && bestDepth >= 8) ||
+        (bestFrac >= 0.55 && bestDepth >= 30);
+    if (!found) return null;
+    // Kıvrımın boyu kitabın boyudur: masanın kenarı gibi kitabın altındaki ya
+    // da üstündeki çizgiler yazı bloğundan atılır.
+    var runStart = -1, runEnd = -1, start = -1, last = -1;
+    for (final y in rows) {
+      final x = best!(y.toDouble()).round();
+      if (x < 8 || x >= w - 8) continue;
+      final row = y * w, v = g[row + x];
+      final far = (g[row + x - 8] + g[row + x + 8]) ~/ 2 - v;
+      if (far <= 3) continue;
+      if (start < 0 || y - last > bh * 0.06) start = y;
+      last = y;
+      if (last - start > runEnd - runStart) {
+        runStart = start;
+        runEnd = last;
+      }
+    }
+    _foldSpan = (runStart.toDouble(), runEnd.toDouble());
+    return best;
   }
 
   /// İki sayfanın arasındaki yazısız şerit; tek sayfaysa null.
@@ -907,7 +992,10 @@ class _BookDetector {
     samples.sort();
     final paper = samples[samples.length ~/ 2];
 
-    /// Kenarı kâğıt bitene kadar dışarı iter.
+    /// Kenarı kâğıdın kendi kenarına kadar dışarı iter. Kâğıt kenarı,
+    /// kenar boyunca uzanan ince koyu çizgidir (gölge, sayfa destesi). Masa
+    /// kâğıt kadar açık renkliyse kararmaya bakmak yetmez: kenar çizgisi
+    /// yoksa yazının çevresinde dar bir pay bırakılır.
     _Line grow(
       _Line side,
       bool vertical,
@@ -916,19 +1004,41 @@ class _BookDetector {
       double t1,
       double limit,
     ) {
-      var d = 0.0;
-      while (d < limit) {
-        final next = d + 2;
+      double inkAt(double d) {
+        var hits = 0;
+        const n = 24;
+        for (var i = 1; i <= n; i++) {
+          final t = t0 + (t1 - t0) * i / (n + 1);
+          final q = side(t) + sign * d;
+          var any = false;
+          for (var k = -1; k <= 1 && !any; k++) {
+            final v = vertical ? _at(ink, q + k, t) : _at(ink, t, q + k);
+            any = v == 1;
+          }
+          if (any) hits++;
+        }
+        return hits / n;
+      }
+
+      double? edge;
+      var dark = false;
+      for (var d = 2.0; d <= limit; d += 1) {
+        // Kâğıttan belirgin biçimde koyu bölgeye geçildiyse dur.
         final v = <int>[];
         for (var i = 1; i < 12; i++) {
           final t = t0 + (t1 - t0) * i / 12;
-          final q = side(t) + sign * next;
+          final q = side(t) + sign * d;
           v.add(vertical ? _at(g, q, t) : _at(g, t, q));
         }
         v.sort();
-        if (v[v.length ~/ 2] < paper * 0.78) break;
-        d = next;
+        if (v[v.length ~/ 2] < paper * 0.78) {
+          dark = true;
+          edge ??= d - 1;
+          break;
+        }
+        if (inkAt(d) >= 0.5) edge = d;
       }
+      final d = edge ?? (dark ? limit : limit * 0.25);
       return side.shift(sign * d);
     }
 
