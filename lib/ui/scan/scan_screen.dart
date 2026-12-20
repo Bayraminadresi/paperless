@@ -62,7 +62,6 @@ class _ScanScreenState extends State<ScanScreen>
 
   // Otomatik çekim
   CaptureMode _mode = CaptureMode.auto; // capture_mode ayarı
-  bool _autoDetectOn = true; // auto_detect ayarı
   List<Offset>? _stableRef;
   int _stableSinceMs = 0;
   int _cooldownUntilMs = 0;
@@ -93,14 +92,12 @@ class _ScanScreenState extends State<ScanScreen>
   /// Şeritte henüz gösterilmeyen (havada ya da sırada bekleyen) sayfalar.
   final Set<String> _hidden = {};
 
-  bool get _autoActive => _mode != CaptureMode.manual && _autoDetectOn;
+  bool get _autoActive => _mode != CaptureMode.manual;
 
   /// Sürekli tarama açık kitap içindir: yalnız Belge modunda. Tek kâğıt için
   /// Otomatik mod var.
   bool get _continuousActive =>
-      _mode == CaptureMode.continuous &&
-      _autoDetectOn &&
-      _session.mode == ScanMode.document;
+      _mode == CaptureMode.continuous && _session.mode == ScanMode.document;
 
   bool get _bookActive => _continuousActive;
 
@@ -237,12 +234,9 @@ class _ScanScreenState extends State<ScanScreen>
   Future<void> _startStream() async {
     final c = _controller;
     if (c == null || _streaming || !mounted || !c.value.isInitialized) return;
-    final setting = await Services.settings.get('auto_detect', 'true');
-    final detectOn = setting != 'false';
-    if (mounted && detectOn != _autoDetectOn) {
-      setState(() => _autoDetectOn = detectOn);
-    }
-    if (!detectOn || !mounted || _streaming) return;
+    // Kenar algılama hep açık: Ayarlar'daki anahtar kaldırıldı (kapatılınca
+    // Otomatik ve Sürekli mod hiç çalışmıyordu). Eski ayar yok sayılır.
+    if (!mounted || _streaming) return;
     _streaming = true;
     _stableRef = null;
     final ids = [for (final page in _session.pages) page.id];
@@ -818,14 +812,12 @@ class _ScanScreenState extends State<ScanScreen>
     navigator.push(dialog);
     var failed = 0;
     try {
-      final detect =
-          await Services.settings.get('auto_detect', 'true') != 'false';
       final dir = await Services.files.sessionDir();
       for (final path in paths) {
         PageDraft? page;
         try {
           page = _session.pages[await _copyToSession(path)];
-          final quad = detect ? await CvService.detectQuad(page.rawPath) : null;
+          final quad = await CvService.detectQuad(page.rawPath);
           final corners = quad ?? CvService.fullPage;
           final out = p.join(dir.path, 'cropped_${page.id}.jpg');
           await CvService.warp(page.rawPath, corners, out);
@@ -1276,8 +1268,7 @@ class _ScanScreenState extends State<ScanScreen>
               tt,
               m.label,
               m == selected,
-              (m != CaptureMode.manual && !_autoDetectOn) ||
-                      (m == CaptureMode.continuous && !document)
+              m == CaptureMode.continuous && !document
                   ? null
                   : () => _setMode(m),
             ),

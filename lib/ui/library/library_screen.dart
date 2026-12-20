@@ -15,17 +15,17 @@ class AppLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget line(double left, double top, double width) => Positioned(
-          left: left,
-          top: top,
-          child: Container(
-            width: width,
-            height: 2,
-            decoration: BoxDecoration(
-              color: const Color(0xFF1976D2),
-              borderRadius: BorderRadius.circular(1),
-            ),
-          ),
-        );
+      left: left,
+      top: top,
+      child: Container(
+        width: width,
+        height: 2,
+        decoration: BoxDecoration(
+          color: const Color(0xFF1976D2),
+          borderRadius: BorderRadius.circular(1),
+        ),
+      ),
+    );
     return SizedBox(
       width: 36,
       height: 36,
@@ -70,6 +70,7 @@ class LibraryScreen extends StatefulWidget {
 
 class _LibraryScreenState extends State<LibraryScreen> {
   String query = '';
+  final _searchText = TextEditingController();
   String? folderId;
   bool _searching = false;
   bool _selecting = false;
@@ -89,10 +90,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   }
 
   Future<void> _delete(ScanRec scan) async {
-    final ok = await showConfirmDialog(
-      context,
-      '"${scan.title}" silinsin mi?',
-    );
+    final ok = await showConfirmDialog(context, '"${scan.title}" silinsin mi?');
     if (!ok) return;
     await _deleteNow(scan);
   }
@@ -225,8 +223,17 @@ class _LibraryScreenState extends State<LibraryScreen> {
   void _toggleSearch() {
     setState(() {
       _searching = !_searching;
-      if (!_searching) query = '';
+      if (!_searching) {
+        query = '';
+        _searchText.clear();
+      }
     });
+  }
+
+  @override
+  void dispose() {
+    _searchText.dispose();
+    super.dispose();
   }
 
   // ---------------------------------------------------------------- helpers
@@ -246,11 +253,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
       spreadRadius: -4,
       offset: Offset(0, 8),
     ),
-    BoxShadow(
-      color: Color(0x051A1C1E),
-      blurRadius: 6,
-      offset: Offset(0, 2),
-    ),
+    BoxShadow(color: Color(0x051A1C1E), blurRadius: 6, offset: Offset(0, 2)),
   ];
 
   // ---------------------------------------------------------------- widgets
@@ -282,10 +285,22 @@ class _LibraryScreenState extends State<LibraryScreen> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
       child: TextField(
+        controller: _searchText,
         autofocus: true,
         decoration: InputDecoration(
           hintText: 'Belge ara',
           prefixIcon: const Icon(Icons.search),
+          // Yazılanı tek dokunuşla siler; arama kutusu açık kalır.
+          suffixIcon: _searchText.text.isEmpty
+              ? null
+              : IconButton(
+                  tooltip: 'Temizle',
+                  icon: const Icon(Icons.close),
+                  onPressed: () => setState(() {
+                    _searchText.clear();
+                    query = '';
+                  }),
+                ),
           filled: true,
           fillColor: cs.surfaceContainerLow,
           border: OutlineInputBorder(
@@ -566,7 +581,9 @@ class _LibraryScreenState extends State<LibraryScreen> {
               ? (count == 0 ? null : () => _deleteSelected(scans))
               : _openScan,
           icon: Icon(deleting ? Icons.delete : Icons.photo_camera, size: 24),
-          label: Text(deleting ? 'Seçilenleri sil ($count)' : 'Yeni belge tara'),
+          label: Text(
+            deleting ? 'Seçilenleri sil ($count)' : 'Yeni belge tara',
+          ),
         ),
       ),
     );
@@ -585,47 +602,52 @@ class _LibraryScreenState extends State<LibraryScreen> {
             if (_searching) _searchField(cs),
             Expanded(
               child: ValueListenableBuilder<int>(
-          valueListenable: repo.changes,
-          builder: (context, _, _) {
-            return FutureBuilder<List<ScanRec>>(
-              future: repo.listScans(query: query, folderId: folderId),
-              builder: (context, snapshot) {
-                final scans = snapshot.data ?? const <ScanRec>[];
-                return ListView(
-                  padding: const EdgeInsets.only(bottom: 24),
-                  children: [
-                    _workspaceRow(cs, tt),
-                    FutureBuilder<List<FolderRec>>(
-                      future: repo.listFolders(),
-                      builder: (context, folderSnap) => _folderChips(
-                        folderSnap.data ?? const <FolderRec>[],
-                      ),
-                    ),
-                    _sectionHeader(cs, tt, scans.length),
-                    if (!snapshot.hasData)
-                      const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: CircularProgressIndicator()),
-                      )
-                    else if (scans.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.all(32),
-                        child: Center(child: Text('Henüz belge yok')),
-                      )
-                    else
-                      for (final scan in scans)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
-                          child: _scanCard(cs, tt, scan),
-                        ),
-                    _syncPill(cs, tt),
-                    _primaryButton(cs, tt, scans),
-                  ],
-                );
-              },
-            );
-          },
-        ),
+                valueListenable: repo.changes,
+                builder: (context, _, _) {
+                  return FutureBuilder<List<ScanRec>>(
+                    future: repo.listScans(query: query, folderId: folderId),
+                    builder: (context, snapshot) {
+                      final scans = snapshot.data ?? const <ScanRec>[];
+                      return ListView(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        children: [
+                          _workspaceRow(cs, tt),
+                          FutureBuilder<List<FolderRec>>(
+                            future: repo.listFolders(),
+                            builder: (context, folderSnap) => _folderChips(
+                              folderSnap.data ?? const <FolderRec>[],
+                            ),
+                          ),
+                          _sectionHeader(cs, tt, scans.length),
+                          if (!snapshot.hasData)
+                            const Padding(
+                              padding: EdgeInsets.all(32),
+                              child: Center(child: CircularProgressIndicator()),
+                            )
+                          else if (scans.isEmpty)
+                            const Padding(
+                              padding: EdgeInsets.all(32),
+                              child: Center(child: Text('Henüz belge yok')),
+                            )
+                          else
+                            for (final scan in scans)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  24,
+                                  0,
+                                  24,
+                                  16,
+                                ),
+                                child: _scanCard(cs, tt, scan),
+                              ),
+                          _syncPill(cs, tt),
+                          _primaryButton(cs, tt, scans),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
             ),
           ],
         ),

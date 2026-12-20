@@ -56,7 +56,7 @@ class _CropScreenState extends State<CropScreen> {
   Future<void> _load() async {
     final existing = _page.corners; // daha önce ayarlanmış köşeler varsa koru
     List<Offset>? quad;
-    var runAuto = false; // auto_detect açıksa ve köşe yoksa true
+    var runAuto = false; // köşe kayıtlı değilse kenar aranır
     try {
       final bytes = await File(_page.rawPath).readAsBytes();
       final codec = await ui.instantiateImageCodec(bytes);
@@ -68,9 +68,8 @@ class _CropScreenState extends State<CropScreen> {
       frame.image.dispose();
       codec.dispose();
       if (existing == null) {
-        final auto = await Services.settings.get('auto_detect', 'true');
-        runAuto = auto != 'false';
-        if (runAuto) quad = await CvService.detectQuad(_page.rawPath);
+        runAuto = true;
+        quad = await CvService.detectQuad(_page.rawPath);
       }
     } catch (e) {
       if (mounted) {

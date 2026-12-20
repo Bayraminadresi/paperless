@@ -17,7 +17,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _autoDetect = true;
   String _format = 'PDF';
   bool _loaded = false;
   bool _clearing = false;
@@ -31,19 +30,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _load() async {
     final s = Services.settings;
-    final detect = await s.get('auto_detect', 'true');
     final format = await s.get('default_format', 'PDF');
     if (!mounted) return;
     setState(() {
-      _autoDetect = detect != 'false';
       _format = format == 'JPG' ? 'JPG' : 'PDF';
       _loaded = true;
     });
-  }
-
-  Future<void> _setBool(String key, bool value, VoidCallback apply) async {
-    setState(apply);
-    await Services.settings.set(key, value ? 'true' : 'false');
   }
 
   Future<void> _setFormat(String value) async {
@@ -74,7 +66,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _snack(ok ? 'Önbellek temizlendi' : 'Önbellek temizlenemedi');
   }
 
+  static const _releasesUrl =
+      'https://github.com/Bayraminadresi/paperless/releases/latest';
+
+  /// İki yol: indirme bağlantısı (metin) ya da kurulum dosyasının kendisi
+  /// (internetsiz: Quick Share, Bluetooth). Quiet Keys'teki pencerenin aynısı.
   Future<void> _shareApp() async {
+    final choice = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.link),
+              title: const Text('İndirme bağlantısını paylaş'),
+              subtitle: const Text("GitHub'daki son sürüm"),
+              onTap: () => Navigator.pop(c, 0),
+            ),
+            ListTile(
+              leading: const Icon(Icons.android),
+              title: const Text('Uygulama dosyasını (APK) gönder'),
+              subtitle: const Text(
+                'İnternetsiz çalışır: Quick Share, Bluetooth',
+              ),
+              onTap: () => Navigator.pop(c, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choice == null || !mounted) return;
+    if (choice == 0) {
+      try {
+        await SharePlus.instance.share(
+          ShareParams(
+            text:
+                'Paperless: belgeleri telefonla tara, düzenle, PDF yap. '
+                'İnternet istemez, her şey telefonda kalır. $_releasesUrl',
+          ),
+        );
+      } catch (_) {
+        if (mounted) _snack('Paylaşılamadı');
+      }
+      return;
+    }
     setState(() => _sharing = true);
     try {
       final path = await ApkService.copyToCache();
@@ -136,19 +173,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Tarama',
                   children: [
                     _SettingTile(
-                      icon: Icons.document_scanner_outlined,
-                      title: 'Otomatik kenar algılama',
-                      subtitle: 'Belge kenarını senin için bulur',
-                      trailing: _PillSwitch(
-                        value: _autoDetect,
-                        onChanged: (v) => _setBool(
-                          'auto_detect',
-                          v,
-                          () => _autoDetect = v,
-                        ),
-                      ),
-                    ),
-                    _SettingTile(
                       icon: Icons.description_outlined,
                       title: 'Varsayılan format',
                       subtitle: 'Kaydederken ilk seçilen format',
@@ -193,7 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingTile(
                       icon: Icons.share_outlined,
                       title: 'Uygulamayı paylaş',
-                      subtitle: 'Kurulum dosyasını (APK) arkadaşına gönder',
+                      subtitle: 'Bağlantı ya da kurulum dosyası (APK)',
                       trailing: _sharing
                           ? const SizedBox(
                               width: 20,
@@ -358,48 +382,8 @@ class _SettingTile extends StatelessWidget {
                   ],
                 ),
               ),
-              if (trailing != null) ...[
-                const SizedBox(width: 16),
-                trailing!,
-              ],
+              if (trailing != null) ...[const SizedBox(width: 16), trailing!],
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Tasarımdaki 52x30 hap biçimli anahtar. [onChanged] null ise devre dışı
-/// (yarı saydam) görünür.
-class _PillSwitch extends StatelessWidget {
-  const _PillSwitch({required this.value, required this.onChanged});
-
-  final bool value;
-  final ValueChanged<bool>? onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    final enabled = onChanged != null;
-
-    return Opacity(
-      opacity: enabled ? 1 : 0.5,
-      child: SizedBox(
-        width: 52,
-        height: 30,
-        child: FittedBox(
-          child: Switch(
-            value: value,
-            onChanged: onChanged,
-            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            thumbColor: const WidgetStatePropertyAll(Colors.white),
-            trackColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.selected)
-                  ? cs.primaryContainer
-                  : const Color(0xFFE2E4E8),
-            ),
-            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
           ),
         ),
       ),

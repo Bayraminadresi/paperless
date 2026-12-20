@@ -19,6 +19,7 @@ Paperless, belgeleri telefonla tarayıp düzenleyen ve PDF/JPG olarak kaydeden, 
 - İmza: imzanı bir kez çiz (İmzalarım), taranan ya da kayıtlı belgeye istediğin yere ekle
 - Kimlik kartı modu: ön ve arka yüz tek A4 sayfaya gerçek boyutta yan yana
 - İlk açılışta çizimli tanıtım (7 sayfa; Ayarlar → Tanıtımı tekrar göster)
+- Uygulamayı paylaş: indirme bağlantısı ya da internetsiz kurulum dosyası (APK)
 - Material 3 tasarım, Türkçe arayüz
 
 ## Teknoloji

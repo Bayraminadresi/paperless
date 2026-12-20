@@ -38,7 +38,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
   List<PageRec> _pages = [];
   bool _loading = true;
   int _index = 0;
-  int _bytes = 0;
   bool _rotating = false;
   late PageController _pageCtl = PageController(
     initialPage: widget.initialPage,
@@ -67,13 +66,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _load() async {
     final scan = await Services.repo.getScan(widget.scanId);
     final pages = await Services.repo.getPages(widget.scanId);
-    final bytes = await _computeBytes(scan, pages);
     if (!mounted) return;
     final first = _scan == null;
     setState(() {
       _scan = scan;
       _pages = pages;
-      _bytes = bytes;
       _loading = false;
       final q = widget.highlight;
       if (first && q != null) {
@@ -271,30 +268,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   /// PDF ise document.pdf, değilse sayfa görsellerinin toplam boyutu.
-  Future<int> _computeBytes(ScanRec? scan, List<PageRec> pages) async {
-    try {
-      if (scan != null && scan.format == 'PDF') {
-        final dir = await Services.files.scanDir(scan.id);
-        final f = File('${dir.path}${Platform.pathSeparator}document.pdf');
-        if (await f.exists()) return await f.length();
-      }
-      var total = 0;
-      for (final pg in pages) {
-        final f = File(pg.imagePath);
-        if (await f.exists()) total += await f.length();
-      }
-      return total;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  static String _formatBytes(int bytes) {
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
-  }
-
   Future<void> _editPages() async {
     final scan = _scan;
     if (scan == null || _pages.isEmpty) return;
@@ -625,79 +598,71 @@ class _ViewerScreenState extends State<ViewerScreen> {
     );
   }
 
+  /// Tek sıra: yeniden adlandır ve sil yuvarlak düğmeler, yanında geniş
+  /// paylaş düğmesi. Sayfaya daha çok yer kalsın diye iki sıradan indirildi.
   Widget _bottomBar(
     ColorScheme cs, {
     required bool enabled,
     required bool isPdf,
   }) {
+    Widget round(IconData icon, String tip, VoidCallback onTap) => Tooltip(
+      message: tip,
+      child: Material(
+        color: cs.surfaceContainerHigh,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 52,
+            height: 52,
+            child: Icon(icon, size: 22, color: cs.onSurface),
+          ),
+        ),
+      ),
+    );
     return Container(
       color: cs.surface.withValues(alpha: 0.9),
-      padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
       child: SafeArea(
         top: false,
         minimum: const EdgeInsets.only(bottom: 8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
+        child: Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: _PillButton(
-                    icon: Icons.edit_outlined,
-                    label: 'Yeniden adlandır',
-                    onTap: _rename,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _PillButton(
-                    icon: Icons.delete_outline,
-                    label: 'Sil',
-                    onTap: _delete,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Opacity(
-              opacity: enabled ? 1 : 0.5,
-              child: Container(
-                height: 56,
-                decoration: ShapeDecoration(
+            round(Icons.edit_outlined, 'Yeniden adlandır', _rename),
+            const SizedBox(width: 10),
+            round(Icons.delete_outline, 'Sil', _delete),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Opacity(
+                opacity: enabled ? 1 : 0.5,
+                child: Material(
                   color: cs.primaryContainer,
                   shape: const StadiumBorder(),
-                  shadows: [
-                    BoxShadow(
-                      color: cs.primaryContainer.withValues(alpha: 0.38),
-                      blurRadius: 28,
-                      spreadRadius: -6,
-                      offset: const Offset(0, 12),
-                    ),
-                  ],
-                ),
-                child: Material(
-                  type: MaterialType.transparency,
                   child: InkWell(
                     customBorder: const StadiumBorder(),
                     onTap: enabled ? _share : null,
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.share,
-                          size: 22,
-                          color: cs.onPrimaryContainer,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          isPdf ? "PDF'i paylaş" : 'Görselleri paylaş',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+                    child: SizedBox(
+                      height: 52,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.share,
+                            size: 22,
                             color: cs.onPrimaryContainer,
                           ),
-                        ),
-                      ],
+                          const SizedBox(width: 8),
+                          Text(
+                            isPdf ? "PDF'i paylaş" : 'Görselleri paylaş',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onPrimaryContainer,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -716,44 +681,46 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (_pages.isEmpty) {
       return const Center(child: Text('Sayfa bulunamadı'));
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-      children: [
-        AspectRatio(
-          aspectRatio: 3 / 4,
-          child: Container(
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerLowest,
-              borderRadius: BorderRadius.circular(16),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x0F1A1C1E),
-                  blurRadius: 24,
-                  spreadRadius: -4,
-                  offset: Offset(0, 8),
-                ),
-                BoxShadow(
-                  color: Color(0x051A1C1E),
-                  blurRadius: 6,
-                  offset: Offset(0, 2),
-                ),
-              ],
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: PageView.builder(
-                controller: _pageCtl,
-                itemCount: _pages.length,
-                onPageChanged: (i) => setState(() => _index = i),
-                itemBuilder: (context, i) => InteractiveViewer(
-                  minScale: 1,
-                  maxScale: 5,
-                  child: Padding(
-                    padding: const EdgeInsets.all(8),
-                    child: Center(
-                      child: HighlightedPage(
-                        path: _pages[i].imagePath,
-                        query: widget.highlight,
+    // Sayfa ekranda kalan bütün yeri kaplar; altında yalnız sayfa sayısı.
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: Column(
+        children: [
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLowest,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0F1A1C1E),
+                    blurRadius: 24,
+                    spreadRadius: -4,
+                    offset: Offset(0, 8),
+                  ),
+                  BoxShadow(
+                    color: Color(0x051A1C1E),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
+                  ),
+                ],
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(16),
+                child: PageView.builder(
+                  controller: _pageCtl,
+                  itemCount: _pages.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (context, i) => InteractiveViewer(
+                    minScale: 1,
+                    maxScale: 5,
+                    child: Padding(
+                      padding: const EdgeInsets.all(2),
+                      child: Center(
+                        child: HighlightedPage(
+                          path: _pages[i].imagePath,
+                          query: widget.highlight,
+                        ),
                       ),
                     ),
                   ),
@@ -761,18 +728,24 @@ class _ViewerScreenState extends State<ViewerScreen> {
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Sayfa ${_index + 1} / ${_pages.length} • ${_formatBytes(_bytes)} • Bu cihazda',
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            fontSize: 12,
-            height: 16 / 12,
-            color: cs.onSurfaceVariant,
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Text(
+              'Sayfa ${_index + 1} / ${_pages.length}',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: cs.onSurface,
+              ),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -791,54 +764,6 @@ class _MenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [Icon(icon, size: 20), const SizedBox(width: 12), Text(label)],
-    );
-  }
-}
-
-/// Alt çubuktaki önemsiz işlem düğmesi (Yeniden adlandır / Sil).
-class _PillButton extends StatelessWidget {
-  const _PillButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Material(
-      color: cs.surfaceContainerHigh,
-      shape: const StadiumBorder(),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 48,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(icon, size: 20, color: cs.onSurface),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: cs.onSurface,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
