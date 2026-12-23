@@ -87,17 +87,16 @@ class _HighlightedPageState extends State<HighlightedPage> {
     final q = foldQuery(query);
     final boxes = <List<Offset>>[];
     for (final line in lines) {
-      final (folded, _) = foldWithMap(line.text);
-      final n = folded.length;
-      if (n == 0) continue;
+      final (folded, map) = foldWithMap(line.text);
+      if (folded.isEmpty) continue;
       for (
         var at = folded.indexOf(q);
         at >= 0;
         at = folded.indexOf(q, at + 1)
       ) {
-        // Satırın içinde kelimenin payı kadar dilim (harfler eşit genişlikte
-        // sayılır; yakın bir yaklaşım).
-        final a = at / n, b = ((at + q.length) / n).clamp(0.0, 1.0);
+        // Satırın içinde kelimenin kapladığı dilim: ML Kit'in harf
+        // kutularından; eski kayıtlarda harf sayısına göre yaklaşık.
+        final (a, b) = line.span(map[at], map[at + q.length - 1]);
         final c = line.corners;
         Offset lerp(Offset p, Offset r, double t) => p + (r - p) * t;
         boxes.add([

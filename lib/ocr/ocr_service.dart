@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show Point;
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
@@ -27,7 +28,78 @@ class OcrLine {
   final String text;
   final List<ui.Offset> corners;
 
-  const OcrLine({required this.text, required this.corners});
+  /// Harflerin satırdaki yeri: [text] içindeki sırası ve satırın üst kenarı
+  /// boyunca başladığı/bittiği oran (0 = sol köşe, 1 = sağ köşe). Eski
+  /// kayıtlarda boştur.
+  final List<OcrGlyph> glyphs;
+
+  const OcrLine({
+    required this.text,
+    required this.corners,
+    this.glyphs = const [],
+  });
+
+  /// [start]–[end] (asıl metinde, [end] dahil) aralığının satır üstündeki
+  /// payı. Harf konumu yoksa harfler eşit genişlikte sayılır.
+  (double, double) span(int start, int end) {
+    if (glyphs.isNotEmpty) {
+      OcrGlyph? first, last;
+      for (final g in glyphs) {
+        if (g.at < start || g.at > end) continue;
+        first ??= g;
+        last = g;
+      }
+      if (first != null) return (first.from, last!.to);
+    }
+    final n = text.length;
+    if (n == 0) return (0, 1);
+    return (start / n, ((end + 1) / n).clamp(0.0, 1.0));
+  }
+}
+
+class OcrGlyph {
+  final int at;
+  final double from, to;
+
+  const OcrGlyph(this.at, this.from, this.to);
+}
+
+/// ML Kit kelime/harf kutularından [OcrGlyph] listesi. [words] satırdaki
+/// kelimeler sırasıyla: her biri (kelime, [(harf, köşeler)]). Köşeler ve
+/// [lineCorners] aynı koordinat sisteminde (piksel ya da oran) olmalı.
+List<OcrGlyph> buildGlyphs(
+  String text,
+  List<ui.Offset> lineCorners,
+  List<(String, List<(String, List<ui.Offset>)>)> words,
+) {
+  if (lineCorners.length != 4) return const [];
+  final p0 = lineCorners[0], dir = lineCorners[1] - lineCorners[0];
+  final len2 = dir.dx * dir.dx + dir.dy * dir.dy;
+  if (len2 == 0) return const [];
+  double t(ui.Offset o) =>
+      (((o - p0).dx * dir.dx + (o - p0).dy * dir.dy) / len2).clamp(0.0, 1.0);
+  final out = <OcrGlyph>[];
+  var cursor = 0;
+  for (final (word, symbols) in words) {
+    final w = text.indexOf(word, cursor);
+    if (w < 0) continue;
+    var at = w;
+    for (final (sym, corners) in symbols) {
+      final i = sym.isEmpty ? -1 : text.indexOf(sym, at);
+      if (i < 0 || i >= w + word.length || corners.isEmpty) continue;
+      final ts = [for (final c in corners) t(c)];
+      out.add(
+        OcrGlyph(
+          i,
+          ts.reduce((a, b) => a < b ? a : b),
+          ts.reduce((a, b) => a > b ? a : b),
+        ),
+      );
+      at = i + sym.length;
+    }
+    cursor = w + word.length;
+  }
+  return out;
 }
 
 class OcrPageText {
@@ -45,6 +117,10 @@ class OcrPageText {
           'c': [
             for (final o in l.corners) ...[o.dx, o.dy],
           ],
+          if (l.glyphs.isNotEmpty)
+            'g': [
+              for (final g in l.glyphs) ...[g.at, g.from, g.to],
+            ],
         },
     ],
   };
@@ -62,6 +138,15 @@ class OcrPageText {
                 ((l['c'] as List)[i + 1] as num).toDouble(),
               ),
           ],
+          glyphs: [
+            if (l['g'] case final List g)
+              for (var i = 0; i + 2 < g.length; i += 3)
+                OcrGlyph(
+                  (g[i] as num).toInt(),
+                  (g[i + 1] as num).toDouble(),
+                  (g[i + 2] as num).toDouble(),
+                ),
+          ],
         ),
     ],
   );
@@ -74,7 +159,7 @@ class OcrPageText {
 class OcrCache {
   OcrCache._();
 
-  static const _version = 'v1';
+  static const _version = 'v2'; // v2: harf konumları
 
   static Directory dirFor(String imagePath) =>
       Directory(p.join(p.dirname(imagePath), 'ocr'));
@@ -148,8 +233,7 @@ class OcrService {
           lines: [
             for (final b in result.blocks)
               for (final l in b.lines)
-                if (l.text.trim().isNotEmpty)
-                  OcrLine(text: l.text, corners: _corners(l, size)),
+                if (l.text.trim().isNotEmpty) _line(l, size),
           ],
         );
         await OcrCache.write(path, key, page);
@@ -159,6 +243,33 @@ class OcrService {
     } finally {
       await recognizer?.close();
     }
+  }
+
+  static OcrLine _line(TextLine l, ui.Size size) {
+    final corners = _corners(l, size);
+    // Oranlar piksel düzleminde hesaplanır (en/boy farkı izdüşümü bozmasın).
+    ui.Offset px(Point<int> c) => ui.Offset(c.x.toDouble(), c.y.toDouble());
+    return OcrLine(
+      text: l.text,
+      corners: corners,
+      glyphs: buildGlyphs(
+        l.text,
+        [
+          for (final o in corners)
+            ui.Offset(o.dx * size.width, o.dy * size.height),
+        ],
+        [
+          for (final e in l.elements)
+            (
+              e.text,
+              [
+                for (final s in e.symbols)
+                  (s.text, [for (final c in s.cornerPoints) px(c)]),
+              ],
+            ),
+        ],
+      ),
+    );
   }
 
   static List<ui.Offset> _corners(TextLine line, ui.Size size) {
