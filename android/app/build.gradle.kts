@@ -7,12 +7,19 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+// Store build: `flutter build apk -P store=true --dart-define=STORE=true` (see README).
+// It has its own application ID and key, so it installs next to the GitHub version.
+val storeBuild = findProperty("store")?.toString() == "true"
+
 // Release signing key, kept outside git (see android/.gitignore).
 // Without android/key.properties the release build falls back to the debug key.
 val keystoreProperties = Properties()
-val keystorePropertiesFile = rootProject.file("key.properties")
+val keystorePropertiesFile = rootProject.file(if (storeBuild) "store-key.properties" else "key.properties")
 if (keystorePropertiesFile.exists()) {
     keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+} else if (storeBuild) {
+    // Never let a store build fall back to the debug key.
+    throw GradleException("android/store-key.properties is missing")
 }
 
 // `flutter build apk --target-platform android-arm64` should ship only arm64 libraries.
@@ -30,8 +37,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.paperless.paperless"
+        applicationId = if (storeBuild) "io.github.bayraminadresi.paperless" else "com.paperless.paperless"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
@@ -47,6 +53,8 @@ android {
     packaging {
         jniLibs {
             if (onlyArm64) excludes += listOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            // ML Kit also ships x86, but Flutter has no x86 engine here.
+            if (storeBuild) excludes += listOf("lib/x86/**", "lib/x86_64/**")
         }
     }
 

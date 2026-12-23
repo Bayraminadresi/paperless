@@ -72,37 +72,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _snack(ok ? 'Önbellek temizlendi' : 'Önbellek temizlenemedi');
   }
 
-  static const _releasesUrl =
-      'https://github.com/Bayraminadresi/paperless/releases/latest';
+  /// Store builds link to the store page and never hand out an APK.
+  static const _storeBuild = bool.fromEnvironment('STORE');
+
+  static const _downloadUrl = _storeBuild
+      ? 'https://galaxystore.samsung.com/detail/io.github.bayraminadresi.paperless'
+      : 'https://github.com/Bayraminadresi/paperless/releases/latest';
 
   /// İki yol: indirme bağlantısı (metin) ya da kurulum dosyasının kendisi
   /// (internetsiz: Quick Share, Bluetooth). Quiet Keys'teki pencerenin aynısı.
   Future<void> _shareApp() async {
-    final choice = await showModalBottomSheet<int>(
-      context: context,
-      showDragHandle: true,
-      builder: (c) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.link),
-              title: const Text('İndirme bağlantısını paylaş'),
-              subtitle: const Text("GitHub'daki son sürüm"),
-              onTap: () => Navigator.pop(c, 0),
-            ),
-            ListTile(
-              leading: const Icon(Icons.android),
-              title: const Text('Uygulama dosyasını (APK) gönder'),
-              subtitle: const Text(
-                'İnternetsiz çalışır: Quick Share, Bluetooth',
+    final choice = _storeBuild
+        ? 0
+        : await showModalBottomSheet<int>(
+            context: context,
+            showDragHandle: true,
+            builder: (c) => SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: const Icon(Icons.link),
+                    title: const Text('İndirme bağlantısını paylaş'),
+                    subtitle: const Text("GitHub'daki son sürüm"),
+                    onTap: () => Navigator.pop(c, 0),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.android),
+                    title: const Text('Uygulama dosyasını (APK) gönder'),
+                    subtitle: const Text(
+                      'İnternetsiz çalışır: Quick Share, Bluetooth',
+                    ),
+                    onTap: () => Navigator.pop(c, 1),
+                  ),
+                ],
               ),
-              onTap: () => Navigator.pop(c, 1),
             ),
-          ],
-        ),
-      ),
-    );
+          );
     if (choice == null || !mounted) return;
     if (choice == 0) {
       try {
@@ -110,7 +116,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ShareParams(
             text:
                 'Paperless: belgeleri telefonla tara, düzenle, PDF yap. '
-                'İnternet istemez, her şey telefonda kalır. $_releasesUrl',
+                'İnternet istemez, her şey telefonda kalır. $_downloadUrl',
           ),
         );
       } catch (_) {
@@ -223,7 +229,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _SettingTile(
                       icon: Icons.share_outlined,
                       title: 'Uygulamayı paylaş',
-                      subtitle: 'Bağlantı ya da kurulum dosyası (APK)',
+                      subtitle: _storeBuild
+                          ? 'İndirme bağlantısını gönder'
+                          : 'Bağlantı ya da kurulum dosyası (APK)',
                       trailing: _sharing
                           ? const SizedBox(
                               width: 20,

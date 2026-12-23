@@ -42,6 +42,7 @@ flutter run
 - **Kamera testi için gerçek telefon önerilir.** Telefonda USB hata ayıklamayı açın, `flutter devices` ile cihazın göründüğünü doğrulayın, sonra `flutter run` çalıştırın. Emülatörde kamera yoktur; galeriden içe aktarma kullanılır.
 - Yalnızca APK üretmek için: `flutter build apk --debug --target-platform android-arm64`
 - Release imzası `android/key.properties` dosyasından okunur (git dışında); dosya yoksa debug anahtarı kullanılır.
+- Mağaza sürümü (Galaxy Store) ayrı paket adı (`io.github.bayraminadresi.paperless`) ve ayrı anahtarla (`android/store-key.properties`, git dışında) derlenir; GitHub sürümünün yanına kurulur: `flutter build apk --release --target-platform android-arm,android-arm64 -P store=true --dart-define=STORE=true`
 
 ## Ekip
 
