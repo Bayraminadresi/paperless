@@ -1,0 +1,17 @@
+Paperless turns invoices, letters, lecture notes and book pages into clean PDF or JPG files with your phone's camera. Everything happens on the phone. The interface is in Turkish.
+
+What you can do:
+* Automatic capture: finds the edges of the paper, straightens the page and takes the picture when you hold still. You can also import photos from the gallery, several at once.
+* Book mode: splits an open book into two pages, left first, then right. You only turn the pages.
+* Edit: filters, shadow removal, watermark, drawing and rotation. Apply a filter or watermark to all pages with one tap, and drag pages to reorder them.
+* Searchable PDFs: the text of every document is recognized on the phone and stored inside the PDF.
+* Search inside your documents: see the sentence and page where a word appears, with every match marked.
+* Signature: draw it once, then place it on any document.
+* ID card mode: front and back side by side on one A4 page, in real size.
+* Folders, sharing, and undo after deleting a document.
+
+Privacy:
+* No internet permission. Text recognition uses a Google ML Kit model that is built into the app and runs on the phone.
+* Documents are kept in the app's private storage and are not part of cloud backups. Uninstalling the app deletes them, so share a copy of what you want to keep.
+* No account and no ads.
+* Open source (MIT).

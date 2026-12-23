@@ -1,0 +1,2 @@
+* Fixed: when searching inside a document, the highlight boxes were a few letters off. They now use the real position of every letter.
+* After the update, the text of each document is read once more the first time it is needed. Your documents do not change.
